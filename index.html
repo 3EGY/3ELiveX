@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#0d1220">
+<title>3ELiveX</title>
+<link rel="stylesheet" href="./src/style.css">
+</head>
+<body>
+<canvas id="view"></canvas>
+
+<div id="hud" hidden>
+  <div id="cross"></div>
+  <div id="hitmark"></div>
+  <div id="stats"><span data-i18n="standing"></span> <b id="standCount">0</b> / <b id="totalCount">0</b></div>
+  <div id="slowTag" hidden data-i18n="slowmo"></div>
+  <div id="weapons"></div>
+  <div id="hint" data-i18n="hintPc"></div>
+</div>
+
+<div id="touch" hidden>
+  <div id="stick"><div id="knob"></div></div>
+  <button class="tb" id="tFire" data-i18n="fire"></button>
+  <button class="tb" id="tGrab" data-i18n="grab"></button>
+  <button class="tb small" id="tJump" data-i18n="jump"></button>
+  <button class="tb small" id="tSwap" data-i18n="swap"></button>
+  <button class="tb small" id="tSlow" data-i18n="slow"></button>
+  <button class="tb small" id="tMenu">☰</button>
+</div>
+
+<div id="menu">
+  <div class="panel">
+    <h1>3E<span>Live</span>X</h1>
+    <p class="tag" data-i18n="tagline"></p>
+    <div class="row main">
+      <button id="bPlay" class="btn go" data-i18n="play"></button>
+      <button id="bReset" class="btn" data-i18n="reset"></button>
+    </div>
+
+    <div class="set">
+      <label data-i18n="language"></label>
+      <div class="seg" id="sLang">
+        <button data-v="ar">العربية</button><button data-v="en">English</button>
+      </div>
+    </div>
+    <div class="set">
+      <label data-i18n="blood"></label>
+      <div class="seg" id="sBlood">
+        <button data-v="off" data-i18n="bloodOff"></button><button data-v="low" data-i18n="bloodLow"></button><button data-v="full" data-i18n="bloodFull"></button>
+      </div>
+    </div>
+    <div class="set">
+      <label data-i18n="quality"></label>
+      <div class="seg" id="sQuality">
+        <button data-v="low" data-i18n="qLow"></button><button data-v="high" data-i18n="qHigh"></button>
+      </div>
+    </div>
+    <div class="set">
+      <label><span data-i18n="count"></span> <b id="countVal"></b></label>
+      <input type="range" id="sCount" min="1" max="10" step="1">
+    </div>
+    <div class="set">
+      <label><span data-i18n="sens"></span> <b id="sensVal"></b></label>
+      <input type="range" id="sSens" min="0.2" max="3" step="0.1">
+    </div>
+
+    <details>
+      <summary data-i18n="controls"></summary>
+      <ul class="keys" id="keys"></ul>
+    </details>
+    <p class="foot" data-i18n="foot"></p>
+  </div>
+</div>
+
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
