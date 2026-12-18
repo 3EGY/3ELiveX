@@ -3,13 +3,14 @@
 const box = document.createElement('pre');
 box.id = 'diag';
 box.dir = 'ltr';
-box.style.cssText = 'position:fixed;left:8px;top:56px;z-index:50;margin:0;max-width:min(560px,94vw);max-height:60vh;overflow:auto;' +
+box.style.cssText = 'position:fixed;left:8px;top:84px;z-index:50;margin:0;max-width:min(560px,94vw);max-height:60vh;overflow:auto;' +
   'background:#000c;color:#9fe;font:12px/1.45 Consolas,monospace;padding:8px 10px;border-radius:8px;border:1px solid #2a3552;pointer-events:none;white-space:pre-wrap';
 document.body.appendChild(box);
 
 const errors = [];
 let lastKey = '-', lastMouse = '-', lastPointer = '-', frames = 0, fps = 0, frameCount = 0;
-let visible = !localStorage.getItem('3elivex-diag-off');
+// مخفية في العادي؛ بتظهر لوحدها لو حصل خطأ، أو بـ F2
+let visible = localStorage.getItem('3elivex-diag') === 'on';
 
 export function report(err, where = '') {
   const msg = (err && (err.stack || err.message)) || String(err);
@@ -26,7 +27,7 @@ document.addEventListener('keydown', (e) => {
   lastKey = `${e.code || '?'} (${e.key})`;
   if (e.code === 'F2') {
     visible = !visible;
-    if (visible) localStorage.removeItem('3elivex-diag-off'); else localStorage.setItem('3elivex-diag-off', '1');
+    localStorage.setItem('3elivex-diag', visible ? 'on' : 'off');
     e.preventDefault();
   }
 }, true);
@@ -48,8 +49,8 @@ export function tick(state) {
   const padLines = pads.map((pad, n) => `gamepad#${n} ${pad.id.slice(0, 44)} map=${pad.mapping || 'none'} conn=${pad.connected}\n   axes ${[...pad.axes].map((a) => a.toFixed(2)).join(',')}  pressed [${pad.buttons.map((x, k) => (x.pressed || x.value > 0.4 ? k : '')).filter((x) => x !== '').join(',')}]`);
   const lines = [
     `3ELiveX diag (F2)  fps ${fps}  frames ${frameCount}`,
-    `playing ${state.playing}  input.enabled ${i.enabled}  touchMode ${i.touchMode}  pureTouch ${i.pureTouch}  canLock ${i.canLock}`,
-    `pointerLock ${i.locked}  noLock ${i.noLock}  focus ${document.hasFocus()}  active <${document.activeElement?.tagName?.toLowerCase()}>`,
+    `playing ${state.playing}  enabled ${i.enabled}  DEVICE ${i.device}  hasMouse ${i.hasMouse}  hasTouch ${i.hasTouch}`,
+    `lookMode ${i.lookMode}  canLock ${i.canLock}  pointerLock ${i.locked}  lockError ${i.lockError || '-'}  focus ${document.hasFocus()}  top ${window.top === window}`,
     `keys held [${[...i.keys].join(' ')}]  last key ${lastKey}`,
     `mouse ${lastMouse}  ${lastPointer}  fire ${i.firing} grab ${i.grabbing}`,
     `move ${i.moveX.toFixed(2)},${i.moveY.toFixed(2)}`,

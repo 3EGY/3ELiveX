@@ -1,111 +1,214 @@
-// تجميع المدخلات من الكيبورد والماوس واللمس ودراع التحكم في مكان واحد.
-// كل الطرق شغالة مع بعض طول الوقت؛ أزرار اللمس بتظهر أول ما الشاشة تتلمس فعلاً.
+// نظام المدخلات: فصل كامل بين الأجهزة الأربعة.
+//   mouse   = ماوس وكيبورد      (بيتعرف من pointerType = 'mouse' أو أي زرار كيبورد)
+//   touch   = لمس أو قلم          (pointerType = 'touch' أو 'pen')
+//   gamepad = دراع تحكم           (حركة عصا أو ضغطة زرار)
+//   xr      = نظارة VR            (vr.js بيحطها لما الجلسة تبدأ)
+// مفيش تخمين من نوع الجهاز: الجهاز النشط هو آخر جهاز استخدمته فعلاً، والواجهة بتتغير معاه.
+// كل جهاز ليه قنواته الخاصة، وفي الآخر بتتجمع في نفس القيم اللي باقي اللعبة بتقراها.
+
 const DEAD = 0.18;
 const dz = (v) => (Math.abs(v) < DEAD ? 0 : (v - Math.sign(v) * DEAD) / (1 - DEAD));
+
+// طرق النظر بالماوس: auto = قفل الماوس (ولو اترفض يتحول لـ free)، free = بيتحرك من غير قفل، drag = بالضغط والسحب
+export const LOOK_MODES = ['auto', 'free', 'drag'];
 
 export class Input {
   constructor(canvas) {
     this.canvas = canvas;
-    this.keys = new Set();
-    this.pressed = new Set(); // أزرار اتضغطت في الفريم ده بس
-    this.look = { x: 0, y: 0 };
-    this.move = { x: 0, y: 0 }; // من عصا الشاشة أو الدراع
-    this.fire = false;
-    this.grab = false;
-    this.run = false;
-    this.wheel = 0;
-    this.locked = false;
-    this.lockFailedAt = -1e9; // آخر مرة المتصفح رفض قفل الماوس
-    this.noLock = false; // للتشخيص بس
     this.enabled = false;
-    // جهاز لمس بس (موبايل/تابلت) من غير ماوس
-    // pureTouch: جهاز من غير ماوس خالص. touchMode بيتحكم في ظهور أزرار الشاشة بس
-    this.pureTouch = matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches;
-    this.touchMode = this.pureTouch;
-    this.lastTouch = 0;
-    this.pad = { prev: [], fire: false, grab: false, stick: { x: 0, y: 0 } };
-    this.vr = { x: 0, y: 0, fire: false, run: false }; // بيملاها vr.js
-    // متصفح نظارة Quest من غير VR: مفيش كيبورد ولا ماوس، فنعرض أزرار الشاشة
+    this.device = null; // الجهاز النشط
     this.isHeadset = /OculusBrowser|Quest|Pico|Wolvic/i.test(navigator.userAgent);
-    if (this.isHeadset) this.touchMode = true;
+    this.hasMouse = matchMedia('(any-pointer: fine)').matches;
+    this.hasTouch = (navigator.maxTouchPoints || 0) > 0;
+
+    // القيم المشتركة اللي اللعبة بتقراها
+    this.keys = new Set();
+    this.pressed = new Set(); // أحداث الفريم ده بس
+    this.look = { x: 0, y: 0 };
+    this.wheel = 0;
+    this.run = false;
+
+    // قنوات كل جهاز
+    this.mouse = { fire: false, grab: false };
+    this.touch = { fire: false, grab: false, move: { x: 0, y: 0 } };
+    this.pad = { prev: [], fire: false, grab: false, stick: { x: 0, y: 0 }, count: 0 };
+    this.vr = { x: 0, y: 0, fire: false, run: false }; // بيملاها vr.js
+
+    // الماوس
+    this.lookMode = 'auto';
+    this.locked = false;
+    this.lockError = ''; // سبب رفض المتصفح لقفل الماوس
+    this.lockFailedAt = -1e9;
 
     this.setupKeyboard();
-    this.setupMouse();
-    this.setupTouch();
+    this.setupPointer();
+    this.setupTouchButtons();
     addEventListener('gamepadconnected', (e) => this.onPad?.(e.gamepad.id));
   }
 
+  // ---------- الجهاز النشط ----------
+  setDevice(d) {
+    if (this.device === d) return;
+    this.device = d;
+    // تنضيف قنوات الأجهزة التانية علشان ميفضلش زرار "متعلّق"
+    if (d !== 'touch') { this.touch.fire = false; this.touch.move.x = this.touch.move.y = 0; }
+    if (d !== 'mouse') { this.mouse.fire = false; }
+    this.onDevice?.(d);
+  }
+
+  // للتوافق مع باقي الكود: أزرار اللمس بتظهر بس في وضع اللمس
+  get touchMode() {
+    return this.device === 'touch' || (this.device === null && !this.hasMouse);
+  }
+
+  get pureTouch() {
+    return !this.hasMouse;
+  }
+
+  // ---------- الكيبورد ----------
   setupKeyboard() {
     addEventListener('keydown', (e) => {
+      if (e.repeat && this.keys.has(e.code)) return;
       if (!this.enabled) return;
-      if (!this.keys.has(e.code)) this.pressed.add(e.code);
+      this.setDevice('mouse');
+      this.pressed.add(e.code);
       this.keys.add(e.code);
       if (e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'Tab') e.preventDefault();
     });
     addEventListener('keyup', (e) => this.keys.delete(e.code));
-    addEventListener('blur', () => { this.keys.clear(); this.fire = false; });
+    addEventListener('blur', () => { this.keys.clear(); this.mouse.fire = false; this.touch.fire = false; });
   }
 
+  // ---------- الماوس واللمس (Pointer Events) ----------
   get canLock() {
-    return !this.pureTouch && !this.isHeadset && !!this.canvas.requestPointerLock;
+    return this.hasMouse && !this.isHeadset && typeof this.canvas.requestPointerLock === 'function';
   }
 
-  // بنطلب قفل الماوس؛ لو المتصفح رفض بنكمّل بالسحب ونحاول تاني مع الضغطة الجاية
+  get wantsLock() {
+    return this.lookMode === 'auto' && this.canLock;
+  }
+
+  // بتتنادى من ضغطة ماوس حقيقية بس (المتصفح بيرفض من غيرها)
   requestLock() {
-    if (!this.canLock || this.locked) return;
-    const fail = () => { this.lockFailedAt = performance.now(); this.noLock = true; };
+    if (!this.wantsLock || this.locked) return;
+    this.lockError = '';
+    const fail = (err) => {
+      this.lockFailedAt = performance.now();
+      this.lockError = (err && (err.name || err.message)) || 'pointerlockerror';
+      this.onLockError?.(this.lockError);
+    };
     try {
       const p = this.canvas.requestPointerLock();
-      if (p && p.catch) p.catch(fail);
-    } catch {
-      fail();
+      if (p && typeof p.catch === 'function') p.catch(fail);
+    } catch (err) {
+      fail(err);
     }
+    // بعض المتصفحات والنوافذ المدمجة مبتردش خالص: لو مفيش قفل بعد ثانية نعتبره مرفوض
+    clearTimeout(this.lockTimer);
+    this.lockTimer = setTimeout(() => {
+      if (!this.locked && !this.lockError) fail({ name: 'timeout' });
+    }, 1000);
   }
 
-  setupMouse() {
+  setupPointer() {
     const c = this.canvas;
-    c.addEventListener('mousedown', (e) => {
-      if (!this.enabled || performance.now() - this.lastTouch < 800) return;
-      // أول ضغطة بتقفل الماوس جوه اللعبة (ومش بتضرب)
-      if (!this.locked && this.canLock && performance.now() - this.lockFailedAt > 1500) { this.requestLock(); return; }
-      if (e.button === 0) { this.fire = true; this.pressed.add('Fire'); }
-      if (e.button === 2) { this.grab = true; this.pressed.add('Grab'); }
-    });
-    addEventListener('mouseup', (e) => {
-      if (e.button === 0) this.fire = false;
-      if (e.button === 2 && this.grab) { this.grab = false; this.pressed.add('GrabUp'); }
-    });
-    c.addEventListener('contextmenu', (e) => e.preventDefault());
-    addEventListener('mousemove', (e) => {
-      if (!this.enabled || performance.now() - this.lastTouch < 800) return;
-      // مقفول: حركة الماوس = نظر. مش مقفول (المتصفح رفض): النظر بالسحب
-      if (this.locked || e.buttons) {
-        this.look.x += e.movementX;
-        this.look.y += e.movementY;
+    c.style.touchAction = 'none';
+    let touchLook = null, tlx = 0, tly = 0;
+
+    c.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse') {
+        this.setDevice('mouse');
+        if (!this.enabled) return;
+        // أول ضغطة بتقفل الماوس ومبتضربش. لو القفل اترفض قريب، الضغطة بتضرب عادي
+        // لو اترفض قبل كده مش بنحاول تاني مع كل ضغطة (وإلا مش هتعرف تضرب)، بنحاول تاني لما تدوس "ابدأ" بس
+        if (this.wantsLock && !this.locked && !this.lockError) {
+          this.requestLock();
+          return;
+        }
+        if (e.button === 0) { this.mouse.fire = true; this.pressed.add('Fire'); }
+        if (e.button === 2) { this.mouse.grab = true; this.pressed.add('Grab'); }
+      } else {
+        // لمس أو قلم
+        this.setDevice('touch');
+        if (!this.enabled) return;
+        if (touchLook === null) {
+          touchLook = e.pointerId;
+          tlx = e.clientX; tly = e.clientY;
+          c.setPointerCapture?.(e.pointerId);
+        }
       }
     });
-    addEventListener('wheel', (e) => { if (this.enabled) this.wheel += Math.sign(e.deltaY); }, { passive: true });
+
+    addEventListener('pointermove', (e) => {
+      if (!this.enabled) return;
+      if (e.pointerType === 'mouse') {
+        if (e.movementX || e.movementY) this.setDevice('mouse');
+        const overCanvas = e.target === c;
+        const look =
+          this.locked ||
+          (this.lookMode === 'drag' && e.buttons) ||
+          // free، أو auto والقفل مرفوض: الكاميرا بتلف بحركة الماوس على اللعبة من غير ضغط
+          (!this.locked && overCanvas && (this.lookMode === 'free' || (this.lookMode === 'auto' && (this.lockError || !this.canLock))));
+        if (look) {
+          this.look.x += e.movementX;
+          this.look.y += e.movementY;
+        }
+      } else if (e.pointerId === touchLook) {
+        this.look.x += (e.clientX - tlx) * 1.6;
+        this.look.y += (e.clientY - tly) * 1.6;
+        tlx = e.clientX; tly = e.clientY;
+      }
+    });
+
+    const up = (e) => {
+      if (e.pointerType === 'mouse') {
+        if (e.button === 0) this.mouse.fire = false;
+        if (e.button === 2 && this.mouse.grab) { this.mouse.grab = false; this.pressed.add('GrabUp'); }
+      } else if (e.pointerId === touchLook) {
+        touchLook = null;
+      }
+    };
+    addEventListener('pointerup', up);
+    addEventListener('pointercancel', up);
+
+    c.addEventListener('contextmenu', (e) => e.preventDefault());
+    addEventListener('wheel', (e) => {
+      if (!this.enabled) return;
+      this.setDevice('mouse');
+      this.wheel += Math.sign(e.deltaY);
+    }, { passive: true });
+
     document.addEventListener('pointerlockchange', () => {
       const was = this.locked;
       this.locked = document.pointerLockElement === c;
-      if (this.locked) this.noLock = false;
-      if (was && !this.locked) { this.fire = false; this.grab = false; this.keys.clear(); this.onUnlock?.(); }
+      c.style.cursor = this.locked || this.lookMode === 'free' ? 'none' : '';
+      if (this.locked) { this.lockError = ''; this.onLockError?.(''); }
+      if (was && !this.locked) {
+        this.mouse.fire = false;
+        this.keys.clear();
+        this.onUnlock?.();
+      }
     });
-    document.addEventListener('pointerlockerror', () => { this.lockFailedAt = performance.now(); this.noLock = true; });
+    document.addEventListener('pointerlockerror', () => {
+      this.lockFailedAt = performance.now();
+      this.lockError = this.lockError || 'pointerlockerror';
+      this.onLockError?.(this.lockError);
+    });
   }
 
-  setTouchMode(on) {
-    if (this.touchMode === on) return;
-    this.touchMode = on;
-    this.onTouchMode?.(on);
+  setLookMode(m) {
+    this.lookMode = LOOK_MODES.includes(m) ? m : 'auto';
+    if (this.lookMode !== 'auto' && this.locked) document.exitPointerLock?.();
+    this.canvas.style.cursor = this.lookMode === 'free' ? 'none' : '';
   }
 
-  setupTouch() {
-    // عصا الحركة: pointer events علشان تشتغل باللمس وبالماوس
+  // ---------- أزرار الشاشة (لمس) ----------
+  setupTouchButtons() {
     const stick = document.getElementById('stick');
     const knob = document.getElementById('knob');
     const R = 60;
     let stickPtr = null;
+    const T = this.touch;
     const stickMove = (e) => {
       const r = stick.getBoundingClientRect();
       let dx = e.clientX - (r.left + r.width / 2);
@@ -113,12 +216,14 @@ export class Input {
       const d = Math.hypot(dx, dy);
       if (d > R) { dx *= R / d; dy *= R / d; }
       knob.style.transform = `translate(${dx}px,${dy}px)`;
-      this.move.x = dx / R;
-      this.move.y = dy / R;
+      T.move.x = dx / R;
+      T.move.y = dy / R;
     };
-    const stickEnd = () => { stickPtr = null; this.move.x = this.move.y = 0; knob.style.transform = ''; };
+    const stickEnd = () => { stickPtr = null; T.move.x = T.move.y = 0; knob.style.transform = ''; };
     stick.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      e.stopPropagation();
+      this.setDevice('touch');
       stickPtr = e.pointerId;
       stick.setPointerCapture(e.pointerId);
       stickMove(e);
@@ -127,42 +232,24 @@ export class Input {
     stick.addEventListener('pointerup', stickEnd);
     stick.addEventListener('pointercancel', stickEnd);
 
-    // النظر بسحب الصباع على الشاشة
-    let lookId = null, lx = 0, ly = 0;
-    addEventListener('touchstart', (e) => {
-      this.lastTouch = performance.now();
-      this.setTouchMode(true);
-      if (!this.enabled) return;
-      for (const t of e.changedTouches) {
-        if (t.target === this.canvas && lookId === null) { lookId = t.identifier; lx = t.clientX; ly = t.clientY; }
-      }
-    }, { passive: true });
-    addEventListener('touchmove', (e) => {
-      for (const t of e.changedTouches) {
-        if (t.identifier === lookId) {
-          this.look.x += (t.clientX - lx) * 1.6;
-          this.look.y += (t.clientY - ly) * 1.6;
-          lx = t.clientX; ly = t.clientY;
-        }
-      }
-    }, { passive: true });
-    const end = (e) => { for (const t of e.changedTouches) if (t.identifier === lookId) lookId = null; };
-    addEventListener('touchend', end);
-    addEventListener('touchcancel', end);
-
-    const btn = (id, down, up) => {
+    const btn = (id, down, upFn) => {
       const el = document.getElementById(id);
-      el.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); down(el); });
-      if (up) {
-        el.addEventListener('pointerup', (e) => { e.preventDefault(); up(el); });
-        el.addEventListener('pointerleave', () => up(el));
+      el.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.setDevice('touch');
+        down(el);
+      });
+      if (upFn) {
+        el.addEventListener('pointerup', (e) => { e.preventDefault(); upFn(el); });
+        el.addEventListener('pointerleave', () => upFn(el));
       }
     };
-    btn('tFire', () => { this.fire = true; this.pressed.add('Fire'); }, () => { this.fire = false; });
+    btn('tFire', () => { T.fire = true; this.pressed.add('Fire'); }, () => { T.fire = false; });
     btn('tGrab', (el) => {
-      // زر المسك على الشاشة بيشتغل on/off
-      if (this.grab) { this.grab = false; this.pressed.add('GrabUp'); el.classList.remove('on'); }
-      else { this.grab = true; this.pressed.add('Grab'); el.classList.add('on'); }
+      // زر المسك على الشاشة on/off
+      if (T.grab) { T.grab = false; this.pressed.add('GrabUp'); el.classList.remove('on'); }
+      else { T.grab = true; this.pressed.add('Grab'); el.classList.add('on'); }
     });
     btn('tJump', () => this.pressed.add('Space'));
     btn('tSwap', () => this.pressed.add('Swap'));
@@ -171,8 +258,8 @@ export class Input {
     btn('tMenu', () => this.onMenu?.());
   }
 
-  // دراع التحكم: بتتنادى كل فريم. بنجمع كل الأدرع المتوصلة مع بعض،
-  // علشان لو فيه دراع وهمي (زي برامج النظارات) ميغطيش على الحقيقي
+  // ---------- الدراع ----------
+  // بتتنادى كل فريم. كل الأدرع المتوصلة بتتجمع، فالدراع الوهمي ميغطيش على الحقيقي
   pollGamepad(dt) {
     const pads = navigator.getGamepads ? [...navigator.getGamepads()].filter((p) => p && p.connected) : [];
     const P = this.pad;
@@ -193,16 +280,16 @@ export class Input {
     }
     const b = (i) => !!btn[i];
     const edge = (i) => b(i) && !P.prev[i];
+    const lx = dz(axes[0]), ly = dz(axes[1]), rx = dz(axes[2]), ry = dz(axes[3]);
+    if (lx || ly || rx || ry || btn.some(Boolean)) this.setDevice('gamepad');
 
-    // اليسار حركة، اليمين نظر
-    P.stick.x = dz(axes[0]);
-    P.stick.y = dz(axes[1]);
-    const rx = dz(axes[2]), ry = dz(axes[3]);
+    P.stick.x = lx;
+    P.stick.y = ly;
     this.look.x += rx * Math.abs(rx) * 1300 * dt;
     this.look.y += ry * Math.abs(ry) * 900 * dt;
 
     if (this.enabled) {
-      // RT ضرب، LT مسك، A قفز، B بطيء، X إعادة، Y أو RB/LB تغيير السلاح، Start قائمة، L3 جري، ↑ مانيكان
+      // RT ضرب، LT مسك، A قفز، B بطيء، X إعادة، Y/RB سلاح، LB السلاح اللي قبله، ↑ مانيكان، L3 جري
       const fire = b(7);
       if (fire && !P.fire) this.pressed.add('Fire');
       P.fire = fire;
@@ -218,21 +305,23 @@ export class Input {
       if (edge(12)) this.pressed.add('Spawn');
       this.run = b(10);
     } else if (edge(0)) {
-      // A في القائمة = ابدأ
-      this.onPadStart?.();
+      this.onPadStart?.(); // A في القائمة = ابدأ
     }
     if (edge(9) || edge(8)) this.onPadStart?.();
     P.prev = btn;
   }
 
-  // القيم المجمعة اللي باقي اللعبة بتقراها
-  get moveX() { return Math.max(-1, Math.min(1, this.move.x + this.pad.stick.x + this.vr.x)); }
-  get moveY() { return Math.max(-1, Math.min(1, this.move.y + this.pad.stick.y + this.vr.y)); }
-  get firing() { return this.fire || this.pad.fire || this.vr.fire; }
-  get grabbing() { return this.grab || this.pad.grab; }
+  // ---------- القيم المجمعة ----------
+  get moveX() { return Math.max(-1, Math.min(1, this.touch.move.x + this.pad.stick.x + this.vr.x)); }
+  get moveY() { return Math.max(-1, Math.min(1, this.touch.move.y + this.pad.stick.y + this.vr.y)); }
+  get firing() { return this.mouse.fire || this.touch.fire || this.pad.fire || this.vr.fire; }
+  get grabbing() { return this.mouse.grab || this.touch.grab || this.pad.grab; }
+  // للتشخيص
+  get noLock() { return !!this.lockError; }
 
   releaseGrabButton() {
-    this.grab = false;
+    this.mouse.grab = false;
+    this.touch.grab = false;
     document.getElementById('tGrab').classList.remove('on');
   }
 

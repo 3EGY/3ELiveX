@@ -14,7 +14,7 @@ import { VR } from './vr.js';
 // ---------- الإعدادات ----------
 const KEY = '3elivex-settings';
 const settings = Object.assign(
-  { lang: 'ar', blood: 'low', quality: 'high', count: 5, sens: 1 },
+  { lang: 'ar', blood: 'low', quality: 'high', count: 5, sens: 1, look: 'auto' },
   JSON.parse(localStorage.getItem(KEY) || '{}'),
 );
 const save = () => localStorage.setItem(KEY, JSON.stringify(settings));
@@ -170,7 +170,10 @@ arsenal.onSelect = renderWeaponBar;
 function renderKeys() {
   const ul = document.getElementById('keys');
   ul.innerHTML = '';
-  for (const [k, v] of t(input.isHeadset ? 'keysVR' : input.touchMode ? 'keysTouch' : 'keys')) {
+  const set = input.device === 'xr' || input.isHeadset ? 'keysVR'
+    : input.device === 'gamepad' ? 'keysPad'
+    : input.touchMode ? 'keysTouch' : 'keys';
+  for (const [k, v] of t(set)) {
     const li = document.createElement('li');
     li.innerHTML = `<b></b> — <span></span>`;
     li.querySelector('b').textContent = k;
@@ -182,9 +185,9 @@ function renderKeys() {
 function refreshTexts() {
   setLang(settings.lang);
   bPlay.textContent = t(started ? 'resume' : 'play');
-  document.getElementById('hint').hidden = input.touchMode;
-  document.getElementById('padHint').hidden = !padName;
+  applyDeviceUI();
   document.getElementById('padMsg').hidden = !padName;
+  showLockNote();
   renderWeaponBar();
   renderKeys();
 }
@@ -205,6 +208,35 @@ function bindSeg(id, key, after) {
 bindSeg('sLang', 'lang', refreshTexts);
 bindSeg('sBlood', 'blood', () => { effects.bloodLevel = settings.blood; });
 bindSeg('sQuality', 'quality', applyQuality);
+bindSeg('sLook', 'look', () => { input.setLookMode(settings.look); showLockNote(); });
+input.setLookMode(settings.look);
+
+// الواجهة بتتغير حسب الجهاز اللي بتلعب بيه دلوقتي
+function applyDeviceUI() {
+  const d = input.device;
+  touchUI.hidden = !(playing && input.touchMode);
+  document.getElementById('hint').hidden = !(d === 'mouse' || (d === null && input.hasMouse));
+  document.getElementById('padHint').hidden = d !== 'gamepad';
+  const tag = document.getElementById('devTag');
+  tag.textContent = d ? t('dev_' + d) : '';
+}
+
+// رسالة لو المتصفح رفض قفل الماوس
+const lockNote = document.getElementById('lockNote');
+function showLockNote() {
+  const err = input.lockError;
+  const show = !!err && settings.look === 'auto';
+  lockNote.hidden = !show;
+  if (show) lockNote.textContent = t('lockDenied').replace('{err}', err);
+  // ونفس الرسالة جوه اللعب لمدة 8 ثواني
+  const toast = document.getElementById('lockToast');
+  clearTimeout(showLockNote.timer);
+  toast.hidden = !(show && playing);
+  if (show && playing) {
+    toast.textContent = lockNote.textContent;
+    showLockNote.timer = setTimeout(() => { toast.hidden = true; }, 8000);
+  }
+}
 
 const sCount = document.getElementById('sCount');
 const sSens = document.getElementById('sSens');
@@ -244,7 +276,7 @@ function startPlay(fromPad = false) {
   input.enabled = true;
   menu.hidden = true;
   hud.hidden = false;
-  touchUI.hidden = !input.touchMode;
+  applyDeviceUI();
   if (input.pureTouch) document.documentElement.requestFullscreen?.().catch(() => {});
   else if (fromPad !== true) input.requestLock();
 }
@@ -254,6 +286,7 @@ bPlay.addEventListener('click', () => startPlay(false));
 const vr = new VR({
   renderer, rig, camera, input, arsenal,
   onStart() {
+    input.setDevice('xr');
     initAudio();
     if (!started) started = true;
     playing = true;
@@ -286,7 +319,8 @@ document.getElementById('bReset').addEventListener('click', () => { resetArena()
 input.onUnlock = () => { if (playing) openMenu(); };
 input.onMenu = openMenu;
 input.onPadStart = () => (playing ? openMenu() : startPlay(true));
-input.onTouchMode = (on) => { touchUI.hidden = !(on && playing); refreshTexts(); };
+input.onDevice = () => { applyDeviceUI(); renderKeys(); };
+input.onLockError = () => showLockNote();
 let padName = '';
 input.onPad = (id) => { padName = id; refreshTexts(); };
 // Esc يفتح القائمة حتى لو الماوس مش مقفول

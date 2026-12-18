@@ -13,6 +13,8 @@
 <div id="hud" hidden>
   <div id="cross"></div>
   <div id="hitmark"></div>
+  <div id="devTag"></div>
+  <div id="lockToast" hidden></div>
   <div id="stats"><span data-i18n="standing"></span> <b id="standCount">0</b> / <b id="totalCount">0</b></div>
   <div id="slowTag" hidden data-i18n="slowmo"></div>
   <div id="weapons"></div>
@@ -64,6 +66,13 @@
       <label><span data-i18n="count"></span> <b id="countVal"></b></label>
       <input type="range" id="sCount" min="1" max="10" step="1">
     </div>
+    <div class="set">
+      <label data-i18n="lookMode"></label>
+      <div class="seg" id="sLook">
+        <button data-v="auto" data-i18n="lookAuto"></button><button data-v="free" data-i18n="lookFree"></button><button data-v="drag" data-i18n="lookDrag"></button>
+      </div>
+    </div>
+    <p class="vrnote" id="lockNote" hidden></p>
     <div class="set">
       <label><span data-i18n="sens"></span> <b id="sensVal"></b></label>
       <input type="range" id="sSens" min="0.2" max="3" step="0.1">
