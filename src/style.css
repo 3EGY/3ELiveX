@@ -100,3 +100,7 @@ summary{cursor:pointer;color:var(--acc2);font-weight:700}
 .mpnote{user-select:text;word-break:break-all;margin:8px 0 0}
 #roomTag{position:absolute;top:52px;right:16px;background:#0009;padding:4px 10px;border-radius:8px;font-size:12px}
 #toast{position:absolute;top:30%;left:50%;transform:translateX(-50%);background:#000b;border:1px solid var(--acc);padding:8px 16px;border-radius:10px;font-weight:700}
+.edge{position:absolute;top:0;bottom:0;width:14%;pointer-events:none;opacity:0;transition:opacity .2s}
+#edgeL{left:0;background:linear-gradient(90deg,#ff7a1a33,transparent)}
+#edgeR{right:0;background:linear-gradient(270deg,#ff7a1a33,transparent)}
+.edge.on{opacity:1}

@@ -38,6 +38,7 @@ export class Input {
     this.lookMode = 'auto';
     this.locked = false;
     this.lockError = ''; // سبب رفض المتصفح لقفل الماوس
+    this.edge = { over: false, x: 0.5, y: 0.5 };
     this.lockFailedAt = -1e9;
 
     this.setupKeyboard();
@@ -125,6 +126,10 @@ export class Input {
           this.requestLock();
           return;
         }
+        // القفل اترفض قبل كده: بنجرب تاني مع الضغطة (من غير ما نمنع الضرب)، كل ثانيتين بالكتير
+        if (this.wantsLock && !this.locked && this.lockError && performance.now() - this.lockFailedAt > 2000) {
+          this.requestLock();
+        }
         if (e.button === 0) { this.mouse.fire = true; this.pressed.add('Fire'); }
         if (e.button === 2) { this.mouse.grab = true; this.pressed.add('Grab'); }
       } else {
@@ -144,6 +149,10 @@ export class Input {
       if (e.pointerType === 'mouse') {
         if (e.movementX || e.movementY) this.setDevice('mouse');
         const overCanvas = e.target === c;
+        // مكان الماوس، علشان اللف من عند حافة الشاشة
+        this.edge.over = overCanvas || !!(e.target.closest && e.target.closest('#hud') && !e.target.closest('button'));
+        this.edge.x = e.clientX / innerWidth;
+        this.edge.y = e.clientY / innerHeight;
         const look =
           this.locked ||
           (this.lookMode === 'drag' && e.buttons) ||
@@ -172,6 +181,8 @@ export class Input {
     addEventListener('pointercancel', up);
 
     c.addEventListener('contextmenu', (e) => e.preventDefault());
+    c.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') this.edge.over = false; });
+    addEventListener('blur', () => { this.edge.over = false; });
     addEventListener('wheel', (e) => {
       if (!this.enabled) return;
       this.setDevice('mouse');
@@ -194,6 +205,28 @@ export class Input {
       this.lockError = this.lockError || 'pointerlockerror';
       this.onLockError?.(this.lockError);
     });
+  }
+
+  // النظر الحر محدود بحافة الشاشة: لما الماوس يقرب من الحافة الكاميرا بتكمّل لف لوحدها
+  get freeLook() {
+    return !this.locked && this.device === 'mouse' &&
+      (this.lookMode === 'free' || (this.lookMode === 'auto' && (this.lockError || !this.canLock)));
+  }
+
+  edgeTurn(dt) {
+    const E = this.edge;
+    if (!this.enabled || !E.over || !this.freeLook) return 0;
+    const Z = 0.14; // عرض منطقة الحافة (من عرض الشاشة)
+    let k = 0;
+    if (E.x < Z) k = -(Z - E.x) / Z;
+    else if (E.x > 1 - Z) k = (E.x - (1 - Z)) / Z;
+    let kv = 0;
+    const ZV = 0.1;
+    if (E.y < ZV) kv = -(ZV - E.y) / ZV;
+    else if (E.y > 1 - ZV) kv = (E.y - (1 - ZV)) / ZV;
+    this.look.x += Math.sign(k) * Math.pow(Math.abs(k), 1.4) * 1100 * dt;
+    this.look.y += Math.sign(kv) * Math.pow(Math.abs(kv), 1.4) * 500 * dt;
+    return k;
   }
 
   setLookMode(m) {
