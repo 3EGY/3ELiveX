@@ -25,6 +25,7 @@ export class Effects {
     this.decalGeo = new THREE.CircleGeometry(1, 14);
     this.decalMat = new THREE.MeshBasicMaterial({ color: 0x5a0a0a, transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
     this.decals = [];
+    this.scorchMat = new THREE.MeshBasicMaterial({ color: 0x111111, transparent: true, opacity: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
 
     // خطوط الطلقات
     this.tracers = [];
@@ -81,6 +82,16 @@ export class Effects {
     }
   }
 
+  explosion(point) {
+    const v = new THREE.Vector3();
+    for (let i = 0; i < 50; i++) {
+      v.set(Math.random() - 0.5, Math.random() * 0.9, Math.random() - 0.5).normalize().multiplyScalar(3 + Math.random() * 7);
+      const c = [0xffd28a, 0xff7a1a, 0xff4a10, 0x555a66][i % 4];
+      this.spawn(point, v, 0.03 + Math.random() * 0.05, c, 0.4 + Math.random() * 0.5, false);
+    }
+    this.decal(point.x, point.z, 0.9, this.scorchMat);
+  }
+
   tracer(from, to) {
     const t = this.tracers[this.tNext];
     this.tNext = (this.tNext + 1) % MAX_TRACERS;
@@ -93,16 +104,17 @@ export class Effects {
     t.line.material.opacity = 1;
   }
 
-  decal(x, z, r) {
-    if (this.bloodLevel === 'off') return;
+  decal(x, z, r, mat = null) {
+    if (!mat && this.bloodLevel === 'off') return;
     let d;
     if (this.decals.length < MAX_DECALS) {
-      d = new THREE.Mesh(this.decalGeo, this.decalMat);
+      d = new THREE.Mesh(this.decalGeo, mat || this.decalMat);
       d.rotation.x = -Math.PI / 2;
       this.scene.add(d);
       this.decals.push(d);
     } else {
       d = this.decals.shift();
+      d.material = mat || this.decalMat;
       this.decals.push(d);
     }
     d.position.set(x, 0.006, z);

@@ -63,5 +63,6 @@ export const sfx = {
   hitHard() { thump(70, 0.2, 0.9); burst({ dur: 0.1, freq: 500, gain: 0.6 }); },
   hitWorld() { burst({ dur: 0.06, freq: 5000, type: 'highpass', gain: 0.25 }); },
   grab() { thump(300, 0.06, 0.25); },
+  boom() { burst({ dur: 1.1, freq: 1400, gain: 1.2, rate: 0.5 }); thump(60, 0.8, 1.2); },
   throw() { burst({ dur: 0.2, freq: 700, type: 'bandpass', q: 1.5, gain: 0.4, rate: 0.7 }); },
 };

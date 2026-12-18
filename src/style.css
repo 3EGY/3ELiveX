@@ -55,6 +55,7 @@ summary{cursor:pointer;color:var(--acc2);font-weight:700}
 #tJump{right:56px;bottom:160px}
 #tSwap{right:130px;bottom:130px}
 #tSlow{right:200px;bottom:120px}
+#tSpawn{right:76px;top:16px;width:48px;height:48px;font-size:22px}
 #tMenu{right:16px;top:16px;width:48px;height:48px;font-size:20px}
 #padHint{bottom:90px}
 .pad{margin:12px 0 0;text-align:center;color:var(--acc2);font-weight:700}

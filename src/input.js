@@ -157,6 +157,7 @@ export class Input {
     btn('tJump', () => this.pressed.add('Space'));
     btn('tSwap', () => this.pressed.add('Swap'));
     btn('tSlow', () => this.pressed.add('KeyQ'));
+    btn('tSpawn', () => this.pressed.add('Spawn'));
     btn('tMenu', () => this.onMenu?.());
   }
 
@@ -194,6 +195,7 @@ export class Input {
       if (edge(2)) this.pressed.add('KeyR');
       if (edge(3) || edge(5)) this.pressed.add('Swap');
       if (edge(4)) this.pressed.add('SwapBack');
+      if (edge(12)) this.pressed.add('Spawn');
       this.run = b(10);
     }
     if (edge(9)) this.onPadStart?.();

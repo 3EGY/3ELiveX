@@ -61,7 +61,7 @@ addEventListener('resize', resize);
 
 // ---------- العالم ----------
 const world = createWorld();
-buildArena(world, scene);
+const arena = buildArena(world, scene);
 const props = new Props(world, scene);
 const effects = new Effects(scene);
 const input = new Input(canvas);
@@ -78,6 +78,39 @@ const arsenal = new Arsenal({
     hitTimer = 0.12;
   },
 });
+
+// صوت الضرب بيخوّف المانيكانات القريبة
+arsenal.onShot = (from, radius = 12) => {
+  for (const r of rags) {
+    const p = r.parts.pelvis.body.position;
+    if (Math.hypot(p.x - from.x, p.z - from.z) < radius) r.scare(from);
+  }
+};
+
+const MAX_RAGS = 13;
+function freeIndex() {
+  for (let i = 0; i < MAX_RAGS; i++) if (!rags.some((r) => r.index === i)) return i;
+  return -1;
+}
+function updateCount() {
+  document.getElementById('totalCount').textContent = rags.length;
+}
+// F: مانيكان جديد مكان ما بتبص (لو العدد كامل بيشيل أقدم واحد)
+function spawnAtAim() {
+  const eye = camera.position;
+  const fwd = camera.getWorldDirection(new THREE.Vector3());
+  const hit = arsenal.cast(eye, fwd, 25);
+  let x, z;
+  if (hit && hit.hitNormalWorld.y > 0.7) { x = hit.hitPointWorld.x; z = hit.hitPointWorld.z; }
+  else { x = eye.x + fwd.x * 4; z = eye.z + fwd.z * 4; }
+  const lim = arena.size - 1;
+  x = Math.max(-lim, Math.min(lim, x));
+  z = Math.max(-lim, Math.min(lim, z));
+  let idx = freeIndex();
+  if (idx < 0) { const old = rags.shift(); old.dispose(); idx = old.index; }
+  rags.push(new Ragdoll(world, scene, x, z, Math.atan2(eye.x - x, eye.z - z), idx));
+  updateCount();
+}
 
 world.addEventListener('preStep', () => {
   for (const r of rags) r.applyBalance();
@@ -96,11 +129,12 @@ function spawnRagdolls() {
     const yaw = Math.atan2(0 - x, 11 - z); // باصص ناحية اللاعب
     rags.push(new Ragdoll(world, scene, x, z, yaw, i));
   }
-  document.getElementById('totalCount').textContent = n;
+  updateCount();
 }
 
 function resetArena() {
   arsenal.release(false);
+  arsenal.clearGrenades();
   effects.clear();
   props.spawn();
   spawnRagdolls();
@@ -225,7 +259,7 @@ const standEl = document.getElementById('standCount');
 let last = performance.now();
 
 function frame(now) {
-  const dt = Math.min(0.05, (now - last) / 1000);
+  const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
   last = now;
 
   input.pollGamepad(dt);
@@ -235,6 +269,8 @@ function frame(now) {
       slowTag.hidden = timeScale === 1;
     }
     if (input.wasPressed('KeyR')) resetArena();
+    if (input.wasPressed('KeyF') || input.wasPressed('Spawn')) spawnAtAim();
+    arsenal.timeScale = timeScale;
     player.update(dt, input);
     arsenal.update(dt, input);
     if (arsenal.recoil) { player.pitch += arsenal.recoil; arsenal.recoil = 0; }
@@ -242,7 +278,7 @@ function frame(now) {
 
   const sdt = dt * (playing ? timeScale : 0.15);
   world.step(1 / 90, sdt, 10);
-  for (const r of rags) r.update(sdt);
+  for (const r of rags) r.update(sdt, arena.size);
   props.sync();
   effects.update(sdt);
   player.syncCamera();

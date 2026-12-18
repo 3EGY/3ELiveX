@@ -37,6 +37,8 @@ const UPRIGHT = ['pelvis', 'chest', 'head', 'uLegL', 'lLegL', 'uLegR', 'lLegR'];
 const STAND_H = 1.0;
 const TOTAL_MASS = PARTS.reduce((s, p) => s + p[4], 0);
 const UP = new CANNON.Vec3(0, 1, 0);
+const FWD = new CANNON.Vec3(0, 0, 1);
+const RIGHT = new CANNON.Vec3(1, 0, 0);
 
 const SKIN = 0xd8d2c8;
 const ACCENTS = [0xff7a1a, 0x20c7b5, 0x6c8cff, 0xffc93c, 0xe0457b, 0x7bd66c, 0xb07cff, 0x48b9ff, 0xff9d7a, 0xa0a8c0];
@@ -67,6 +69,14 @@ export class Ragdoll {
     this.stun = 0;
     this.balance = 1;
     this.grabbed = false;
+    // المخ
+    this.goal = new CANNON.Vec3(0, 0, 1);
+    this.target = new CANNON.Vec3();
+    this.threat = new CANNON.Vec3();
+    this.speed = 0;
+    this.phase = Math.random() * 6;
+    this.fear = 0;
+    this.think = 1 + Math.random() * 3;
     this.parts = {};
     this.bodies = [];
     this.constraints = [];
@@ -164,9 +174,82 @@ export class Ragdoll {
     if (p.position.y < STAND_H + 0.35) {
       const lift = TOTAL_MASS * 9.82 * 0.92 + (STAND_H - p.position.y) * 900 - p.velocity.y * 120;
       p.force.y += Math.max(0, lift) * k;
-      // يقاوم الانزلاق وهو واقف
-      p.force.x -= p.velocity.x * 140 * k;
-      p.force.z -= p.velocity.z * 140 * k;
+      // الحركة الأفقية: بيقرّب سرعته من السرعة اللي المخ عايزها (صفر = واقف مكانه)
+      const walk = this.balance > 0.85 && !this.grabbed ? 1 : 0;
+      const vx = this.goal.x * this.speed * walk, vz = this.goal.z * this.speed * walk;
+      p.force.x += (vx - p.velocity.x) * 140 * k;
+      p.force.z += (vz - p.velocity.z) * 140 * k;
+    }
+    if (this.speed > 0.05 && this.balance > 0.85 && !this.grabbed) this.gait(1 / 90);
+  }
+
+  // مشية: يلف ناحية اتجاهه ويحرك رجليه وإيديه
+  gait(dt) {
+    const g = this.goal;
+    const s = this.speed;
+    this.phase += dt * (3 + s * 2.6);
+    const sw = Math.sin(this.phase);
+    // اللف ناحية الاتجاه (الوش ناحية +z المحلي)
+    for (const n of ['pelvis', 'chest']) {
+      const b = this.parts[n].body;
+      const f = b.quaternion.vmult(FWD, tmpV);
+      const err = Math.atan2(g.x, g.z) - Math.atan2(f.x, f.z);
+      const e = Math.atan2(Math.sin(err), Math.cos(err));
+      b.torque.y += (e * 40 - b.angularVelocity.y * 6) * b.mass * 0.05;
+    }
+    // الرجلين والإيدين بيتمرجحوا حوالين محور الجنب
+    const side = this.parts.pelvis.body.quaternion.vmult(RIGHT, tmpV2);
+    const amp = Math.min(1, 0.45 + s * 0.25);
+    const swing = (n, dir, gain) => {
+      const b = this.parts[n].body;
+      const tq = dir * sw * amp * gain;
+      b.torque.x += side.x * tq; b.torque.y += side.y * tq; b.torque.z += side.z * tq;
+    };
+    swing('uLegL', 1, 22); swing('uLegR', -1, 22);
+    swing('lLegL', -0.5, 6); swing('lLegR', 0.5, 6);
+    swing('uArmL', -1, 3 + s); swing('uArmR', 1, 3 + s);
+  }
+
+  // تخويف: بيجري بعيد عن مصدر الخطر
+  scare(from, amount = 4) {
+    if (!this.alive) return;
+    this.fear = Math.max(this.fear, amount);
+    this.threat.set(from.x, 0, from.z);
+    this.think = 0;
+  }
+
+  // المخ: بيقرر يقف ولا يتمشى ولا يهرب
+  brain(dt, arena) {
+    if (!this.alive) { this.speed = 0; return; }
+    const p = this.parts.pelvis.body.position;
+    this.fear = Math.max(0, this.fear - dt);
+    this.think -= dt;
+    if (this.fear > 0) {
+      let dx = p.x - this.threat.x, dz = p.z - this.threat.z;
+      // لو قرب من الحيطة يلف على جنب
+      const lim = arena - 2;
+      if (Math.abs(p.x) > lim) dx = -Math.sign(p.x) * 2 + dz * 0.3;
+      if (Math.abs(p.z) > lim) dz = -Math.sign(p.z) * 2 + dx * 0.3;
+      const l = Math.hypot(dx, dz) || 1;
+      this.goal.set(dx / l, 0, dz / l);
+      this.speed = 3.2;
+      return;
+    }
+    if (this.think <= 0) {
+      if (Math.random() < 0.45) {
+        this.speed = 0;
+        this.think = 2 + Math.random() * 4;
+      } else {
+        this.target.set((Math.random() * 2 - 1) * (arena - 3), 0, (Math.random() * 2 - 1) * (arena - 3));
+        this.speed = 0.9 + Math.random() * 0.6;
+        this.think = 4 + Math.random() * 5;
+      }
+    }
+    if (this.speed > 0) {
+      const dx = this.target.x - p.x, dz = this.target.z - p.z;
+      const l = Math.hypot(dx, dz);
+      if (l < 0.6) { this.speed = 0; this.think = 1.5 + Math.random() * 3; return; }
+      this.goal.set(dx / l, 0, dz / l);
     }
   }
 
@@ -182,16 +265,20 @@ export class Ragdoll {
     const push = impulse.length();
     this.stun = Math.max(this.stun, Math.min(4, 0.5 + push * 0.12 + real * 0.02));
     if (this.health <= 0 && this.alive) this.die();
+    this.fear = Math.max(this.fear, 6);
+    this.think = 0;
     return { killed: wasAlive && !this.alive, damage: real };
   }
 
   die() {
     this.alive = false;
     this.balance = 0;
+    this.speed = 0;
     for (const b of this.bodies) b.allowSleep = true;
   }
 
-  update(dt) {
+  update(dt, arena = 18) {
+    this.brain(dt, arena);
     if (this.alive) {
       if (this.grabbed) this.stun = Math.max(this.stun, 0.8);
       if (this.stun > 0) {

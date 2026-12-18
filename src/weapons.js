@@ -8,13 +8,14 @@ export const WEAPONS = [
   { id: 'rifle', kind: 'gun', dmg: 18, imp: 9, rate: 0.085, auto: true, pellets: 1, spread: 0.012, range: 150, kick: 0.03 },
   { id: 'shotgun', kind: 'gun', dmg: 13, imp: 8, rate: 0.85, auto: false, pellets: 9, spread: 0.065, range: 60, kick: 0.14 },
   { id: 'hammer', kind: 'melee', dmg: 45, imp: 55, rate: 0.55, auto: false, range: 2.4, kick: 0 },
+  { id: 'grenade', kind: 'throw', dmg: 120, imp: 9, rate: 0.9, auto: false, radius: 6, fuse: 1.8, kick: 0 },
 ];
 
 const MASK = ALL & ~GROUP.PLAYER;
 
 // نموذج السلاح اللي في إيد اللاعب
 function buildViewModels() {
-  const metal = new THREE.MeshStandardMaterial({ color: 0x2b3142, roughness: 0.4, metalness: 0.7 });
+  const metal = new THREE.MeshStandardMaterial({ color: 0x59627a, roughness: 0.45, metalness: 0.25 });
   const grip = new THREE.MeshStandardMaterial({ color: 0x15181f, roughness: 0.8 });
   const acc = new THREE.MeshStandardMaterial({ color: 0xff7a1a, roughness: 0.5 });
   const wood = new THREE.MeshStandardMaterial({ color: 0x6b4426, roughness: 0.7 });
@@ -58,6 +59,16 @@ function buildViewModels() {
   g.userData.muzzle = new THREE.Vector3(0, 0, -0.36);
   models.hammer = g;
 
+  g = new THREE.Group();
+  const shell = new THREE.Mesh(new THREE.SphereGeometry(0.045, 16, 12), new THREE.MeshStandardMaterial({ color: 0x3d4a2a, roughness: 0.6 }));
+  shell.scale.y = 1.2;
+  g.add(shell);
+  g.add(box(0.03, 0.04, 0.03, metal, 0, 0.08, 0));
+  g.add(box(0.012, 0.012, 0.07, acc, 0.025, 0.08, 0.02));
+  g.position.set(0, 0.04, -0.05);
+  g.userData.muzzle = new THREE.Vector3(0, 0, 0);
+  models.grenade = g;
+
   for (const m of Object.values(models)) {
     m.traverse((o) => { if (o.isMesh) { o.castShadow = false; } });
   }
@@ -73,11 +84,13 @@ export class Arsenal {
     this.onHit = onHit;
     this.current = 0;
     this.cool = 0;
+    this.timeScale = 1;
     this.anim = 0; // للارتداد والضربة
     this.ray = new CANNON.RaycastResult();
 
     this.holder = new THREE.Group();
-    this.holder.position.set(0.22, -0.2, -0.38);
+    this.holder.position.set(0.2, -0.21, -0.42);
+    this.holder.scale.setScalar(0.78);
     camera.add(this.holder);
     this.models = buildViewModels();
     for (const m of Object.values(this.models)) { m.visible = false; this.holder.add(m); }
@@ -90,6 +103,12 @@ export class Arsenal {
     this.joint = null;
     this.held = null;
     this.holdDist = 2;
+
+    this.grenades = [];
+    this.grenadeGeo = new THREE.SphereGeometry(0.075, 14, 10);
+    this.grenadeMat = new THREE.MeshStandardMaterial({ color: 0x3d4a2a, roughness: 0.6, emissive: 0xff3300, emissiveIntensity: 0 });
+    this.boomLight = new THREE.PointLight(0xffa040, 0, 14, 1.5);
+    scene.add(this.boomLight);
 
     this.select(0);
   }
@@ -124,6 +143,12 @@ export class Arsenal {
     this.cool = w.rate;
     this.anim = 1;
 
+    if (w.kind === 'throw') {
+      this.throwGrenade(eye, fwd);
+      return;
+    }
+
+    this.onShot?.(eye);
     if (w.kind === 'melee') {
       sfx.swing();
       // الضربة بتوصل بعد لحظة بسيطة
@@ -148,6 +173,65 @@ export class Arsenal {
     }
     // ارتداد بسيط للكاميرا
     this.recoil = w.kick;
+  }
+
+  throwGrenade(eye, fwd) {
+    sfx.throw();
+    const body = new CANNON.Body({ mass: 0.6, collisionFilterGroup: GROUP.PROP, collisionFilterMask: ALL & ~GROUP.PLAYER, linearDamping: 0.1, angularDamping: 0.3 });
+    body.addShape(new CANNON.Sphere(0.075));
+    body.position.set(eye.x + fwd.x * 0.6, eye.y + fwd.y * 0.6 - 0.1, eye.z + fwd.z * 0.6);
+    body.velocity.set(fwd.x * 15, fwd.y * 15 + 3, fwd.z * 15);
+    body.angularVelocity.set(Math.random() * 10, Math.random() * 10, 0);
+    body.isGrenade = true;
+    this.world.addBody(body);
+    const mesh = new THREE.Mesh(this.grenadeGeo, this.grenadeMat.clone());
+    mesh.castShadow = true;
+    this.scene.add(mesh);
+    this.grenades.push({ body, mesh, t: WEAPONS[4].fuse });
+  }
+
+  clearGrenades() {
+    for (const g of this.grenades) { this.world.removeBody(g.body); this.scene.remove(g.mesh); }
+    this.grenades.length = 0;
+  }
+
+  explode(g) {
+    const w = WEAPONS[4];
+    const c = g.body.position;
+    this.world.removeBody(g.body);
+    this.scene.remove(g.mesh);
+    g.mesh.material.dispose();
+    sfx.boom();
+    this.boomLight.position.set(c.x, c.y + 0.3, c.z);
+    this.boomLight.intensity = 60;
+    this.effects.explosion(new THREE.Vector3(c.x, c.y, c.z));
+    this.onShot?.(c, 14);
+
+    // دفعة على كل حاجة قريبة، والضرر مرة واحدة لكل مانيكان على حسب أقرب جزء
+    const nearest = new Map();
+    for (const b of this.world.bodies) {
+      if (b.mass === 0 || b === g.body || b.isGrenade) continue;
+      const d = b.position.vsub(c);
+      const dist = d.length();
+      if (dist > w.radius) continue;
+      const f = 1 - dist / w.radius;
+      d.normalize();
+      d.y += 0.4;
+      // سرعة مش دفعة ثابتة: كل الأجزاء بتطير مع بعض ومفيش حاجة بتخترق الحيطان
+      const imp = d.scale(b.mass * w.imp * (0.25 + 0.75 * f * f));
+      b.wakeUp();
+      b.applyImpulse(imp);
+      if (b.rag) {
+        const cur = nearest.get(b.rag);
+        if (!cur || dist < cur.dist) nearest.set(b.rag, { dist, body: b, f });
+      }
+    }
+    for (const [rag, { body, f }] of nearest) {
+      const res = rag.hit(body, w.dmg * f / body.dmgMul, new CANNON.Vec3(), body.position, this.effects.bloodLevel);
+      rag.stun = Math.max(rag.stun, 3);
+      this.effects.blood(new THREE.Vector3(body.position.x, body.position.y, body.position.z), new THREE.Vector3(0, 1, 0), f * 2);
+      this.onHit?.(res);
+    }
   }
 
   meleeHit() {
@@ -251,10 +335,29 @@ export class Arsenal {
     const trigger = w.auto ? input.firing : input.wasPressed('Fire');
     if (!this.held && trigger && this.cool <= 0) this.fire();
 
+    // القنابل
+    for (let i = this.grenades.length - 1; i >= 0; i--) {
+      const g = this.grenades[i];
+      g.t -= dt * this.timeScale;
+      g.mesh.position.set(g.body.position.x, g.body.position.y, g.body.position.z);
+      g.mesh.quaternion.set(g.body.quaternion.x, g.body.quaternion.y, g.body.quaternion.z, g.body.quaternion.w);
+      g.mesh.material.emissiveIntensity = (Math.sin(g.t * (g.t < 0.6 ? 40 : 14)) > 0) ? 1.5 : 0;
+      if (g.t <= 0 || g.body.position.y < -5) {
+        this.grenades.splice(i, 1);
+        this.explode(g);
+      }
+    }
+    this.boomLight.intensity = Math.max(0, this.boomLight.intensity - dt * 200);
+
     // حركة السلاح
-    this.anim = Math.max(0, this.anim - dt * (w.kind === 'melee' ? 2.2 : 9));
+    this.anim = Math.max(0, this.anim - dt * (w.kind === 'gun' ? 9 : 2.2));
     const m = this.models[w.id];
-    if (w.kind === 'melee') {
+    if (w.kind === 'throw') {
+      const s = Math.sin(this.anim * Math.PI);
+      m.rotation.set(-s * 1.2, 0, 0);
+      m.position.set(0, 0.04 + s * 0.12, -0.05 - s * 0.2);
+      m.visible = this.anim < 0.5 || this.anim > 0.9;
+    } else if (w.kind === 'melee') {
       const s = Math.sin(this.anim * Math.PI);
       m.rotation.set(-s * 1.4, 0, s * 0.3);
       m.position.set(-s * 0.1, s * 0.05, -s * 0.15);
