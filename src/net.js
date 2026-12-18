@@ -396,6 +396,8 @@ export class Net {
       case 'full': this.status('mpFull'); this.leave(); break;
       case 'sn': this.applySnap(m); break;
       case 'kn': this.g.knock(m.ty, m.dx, m.dz); break;
+      case 'shot': this.g.shot(m.d); break;
+      case 'pick': this.g.pick(); break;
       case 'bl': this.g.blast(vec(m.c), m.r); break;
       case 'hit': this.g.onHit({ killed: m.k }); break;
       case 'reset': this.g.clientReset(); break;

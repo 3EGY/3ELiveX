@@ -359,6 +359,28 @@ export class Props {
     this.version = (this.version || 0) + 1;
   }
 
+  // مسدس واقع على الأرض: أي لاعب يعدي عليه ياخده
+  addGun(pos) {
+    const body = new CANNON.Body({ mass: 1.2, material: MAT.def, collisionFilterGroup: GROUP.PROP, collisionFilterMask: ALL & ~GROUP.PLAYER, angularDamping: 0.4 });
+    body.addShape(new CANNON.Box(new CANNON.Vec3(0.03, 0.06, 0.13)));
+    body.position.set(...pos);
+    body.angularVelocity.set(Math.random() * 6, Math.random() * 6, 0);
+    this.world.addBody(body);
+    const g = new THREE.Group();
+    const metal = new THREE.MeshStandardMaterial({ color: 0x3a4052, roughness: 0.45, metalness: 0.3, emissive: 0xff7a1a, emissiveIntensity: 0.25 });
+    const b1 = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.065, 0.24), metal);
+    b1.position.z = -0.03;
+    const b2 = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.11, 0.055), metal);
+    b2.position.set(0, -0.06, 0.07);
+    g.add(b1, b2);
+    g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+    this.scene.add(g);
+    const it = { body, mesh: g, desc: ['gun'], spawned: true, gun: true, born: performance.now() };
+    this.items.push(it);
+    this.version = (this.version || 0) + 1;
+    return it;
+  }
+
   remove(it) {
     const i = this.items.indexOf(it);
     if (i < 0) return;
@@ -375,6 +397,7 @@ export class Props {
     if (kind === 'crate') this.add(0.8, [x, y + 0.45, z], Math.random() < 0.3 ? 1 : 0, true);
     else if (kind === 'barrel') this.addCyl([x, y + 0.65, z], false, true);
     else if (kind === 'xbarrel') this.addCyl([x, y + 0.65, z], true, true);
+    else if (kind === 'gun') this.addGun([x, y + 0.3, z]);
   }
 
   // عند الضيف: نفس الحاجات اللي عند المضيف بالظبط
@@ -384,6 +407,7 @@ export class Props {
       if (d[0] === 'box') this.add(d[1], [0, -50, 0], d[2]);
       else if (d[0] === 'cyl') this.addCyl([0, -50, 0], !!d[1]);
       else if (d[0] === 'car') this.addCar([0, -50, 0], 0, d[1]);
+      else if (d[0] === 'gun') this.addGun([0, -50, 0]);
     }
     this.puppetize();
     this.fresh = true;

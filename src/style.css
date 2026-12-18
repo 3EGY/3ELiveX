@@ -99,3 +99,4 @@ summary{cursor:pointer;color:var(--acc2);font-weight:700}
 #roomIn{width:84px;flex:none;text-align:center;font:800 18px/1 monospace;letter-spacing:3px;text-transform:uppercase;background:#0006;color:#fff;border:1px solid var(--line);border-radius:10px}
 .mpnote{user-select:text;word-break:break-all;margin:8px 0 0}
 #roomTag{position:absolute;top:52px;right:16px;background:#0009;padding:4px 10px;border-radius:8px;font-size:12px}
+#toast{position:absolute;top:30%;left:50%;transform:translateX(-50%);background:#000b;border:1px solid var(--acc);padding:8px 16px;border-radius:10px;font-weight:700}

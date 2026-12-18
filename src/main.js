@@ -108,7 +108,7 @@ function updateCount() {
 }
 // F: مانيكان جديد مكان ما بتبص (لو العدد كامل بيشيل أقدم واحد)
 // قائمة الإضافة: G (أو أسهم الدراع يمين/شمال) بتغيّر النوع، وF بتضيف
-const SPAWN_KINDS = ['mannequin', 'crate', 'barrel', 'xbarrel'];
+const SPAWN_KINDS = ['mannequin', 'armed', 'crate', 'barrel', 'xbarrel', 'gun'];
 let spawnKind = 0;
 const spawnTag = document.getElementById('spawnTag');
 function renderSpawnTag() {
@@ -133,11 +133,12 @@ function spawnAt(eye, fwd, kind = 'mannequin') {
   const lim = arena.size - 1;
   x = Math.max(-lim, Math.min(lim, x));
   z = Math.max(-lim, Math.min(lim, z));
-  if (kind && kind !== 'mannequin') { props.spawnKind(kind, x, y, z); return; }
+  if (kind && kind !== 'mannequin' && kind !== 'armed') { props.spawnKind(kind, x, y, z); return; }
   let idx = freeIndex();
   if (idx < 0) { const old = rags.shift(); arsenal.unpinRag(old); old.dispose(); idx = old.index; }
   const nr = new Ragdoll(world, scene, x, z, Math.atan2(eye.x - x, eye.z - z), idx);
   if (xrayOn) nr.setXray(true);
+  if (kind === 'armed') nr.giveGun();
   rags.push(nr);
   updateCount();
 }
@@ -189,6 +190,41 @@ const behaviorCtx = {
     if (!playing) return;
     knockMe(type, dx, dz);
   },
+  // مانيكان مسلح بيضرب على اللاعب اللي بيهاجمه
+  onShoot(rag, m) {
+    const tg = behaviorCtx.target;
+    if (!tg || !tg.alive) return;
+    const head = tg.ctx.head;
+    const from = new THREE.Vector3(m.x, m.y, m.z);
+    const aim = new THREE.Vector3(head.x - m.x, head.y - 0.35 - m.y, head.z - m.z);
+    const dist = aim.length();
+    aim.normalize();
+    const spread = 0.03 + dist * 0.004;
+    aim.x += (Math.random() - 0.5) * 2 * spread;
+    aim.y += (Math.random() - 0.5) * 2 * spread;
+    aim.z += (Math.random() - 0.5) * 2 * spread;
+    aim.normalize();
+    const hit = arsenal.cast(from, aim, 60);
+    if (hit && hit.body.rag === rag) return; // جسمه في السكة
+    sfx.pistol();
+    // هل الطلقة عدّت على جسم اللاعب؟
+    const tP = (head.x - m.x) * aim.x + (head.y - 0.7 - m.y) * aim.y + (head.z - m.z) * aim.z;
+    const p = from.clone().addScaledVector(aim, tP);
+    const onBody = tP > 0 && Math.hypot(p.x - head.x, p.z - head.z) < 0.33 && p.y > head.y - 1.6 && p.y < head.y + 0.15;
+    const blocked = hit && hit.distance < tP;
+    const end = onBody && !blocked ? p : hit ? new THREE.Vector3(hit.hitPointWorld.x, hit.hitPointWorld.y, hit.hitPointWorld.z) : from.clone().addScaledVector(aim, 60);
+    effects.tracer(from, end);
+    if (onBody && !blocked) {
+      if (tg.remote) net.send(tg.remote, { t: 'shot', d: 9 });
+      else hurtMe(9);
+    } else if (hit) {
+      const prev = arsenal.onHit;
+      arsenal.onHit = null;
+      arsenal.applyHit(hit, aim, 22, 8, false, WEAPONS.find((w) => w.id === 'pistol'));
+      arsenal.onHit = prev;
+    }
+  },
+  onDrop(rag, m) { props.addGun([m.x, m.y, m.z]); },
   onCall(rag) {
     sfx.shout();
     const p = rag.parts.pelvis.body.position;
@@ -199,6 +235,51 @@ const behaviorCtx = {
     }
   },
 };
+
+function flashHurt() {
+  hurtEl.classList.remove('on');
+  void hurtEl.offsetWidth;
+  hurtEl.classList.add('on');
+}
+function hurtMe(dmg) {
+  if (!player.hurt(dmg)) { sfx.shield(); return; }
+  player.shake = Math.max(player.shake, 0.15);
+  sfx.hitBody();
+  flashHurt();
+}
+// المسدس اللي على الأرض: خزنة كاملة
+const toastEl = document.getElementById('toast');
+let toastT = 0;
+function toast(msg) {
+  toastEl.textContent = msg;
+  toastEl.hidden = false;
+  toastT = 2.2;
+}
+function pickGun() {
+  const w = WEAPONS.find((x) => x.id === 'pistol');
+  arsenal.ammo.pistol = w.mag;
+  if (arsenal.weapon.id === 'pistol') arsenal.reloadT = 0;
+  arsenal.onAmmo?.();
+  sfx.reloadDone();
+  toast(t('picked'));
+}
+function checkPickups() {
+  const now = performance.now();
+  for (const it of [...props.items]) {
+    if (!it.gun || now - it.born < 900) continue;
+    const g = it.body.position;
+    const pp = player.body.position;
+    if (playing && !player.dead && Math.hypot(g.x - pp.x, g.z - pp.z) < 0.9 && Math.abs(g.y - pp.y) < 1.5) {
+      props.remove(it); pickGun(); continue;
+    }
+    if (net.role === 'host') {
+      for (const tg of net.targets()) {
+        const e = tg.eye;
+        if (Math.hypot(g.x - e.x, g.z - e.z) < 0.9 && Math.abs(g.y - (e.y - 1.2)) < 1.5) { props.remove(it); net.send(tg.remote, { t: 'pick' }); break; }
+      }
+    }
+  }
+}
 
 function knockMe(type, dx, dz) {
   if (!player.hurt(type === 'push' ? 18 : 10)) { sfx.shield(); return; }
@@ -274,7 +355,9 @@ function spawnRagdolls() {
     const x = Math.sin(a) * rad;
     const z = 4 - Math.cos(a) * rad;
     const yaw = Math.atan2(0 - x, 11 - z); // باصص ناحية اللاعب
-    rags.push(new Ragdoll(world, scene, x, z, yaw, i));
+    const r = new Ragdoll(world, scene, x, z, yaw, i);
+    if (i % 3 === 1 && i % 2 === 1) r.giveGun(); // مش كل المقاتلين معاهم سلاح
+    rags.push(r);
   }
   updateCount();
 }
@@ -566,12 +649,14 @@ function step(dt) {
       r.update(sdt, arena.size, behaviorCtx);
     }
     behaviorCtx.player = targets[0].ctx;
+    checkPickups();
     props.sync();
   }
   effects.update(sdt);
   player.syncCamera();
 
   if (hitTimer > 0 && (hitTimer -= dt) <= 0) hitmark.classList.remove('show');
+  if (toastT > 0 && (toastT -= dt) <= 0) toastEl.hidden = true;
   standEl.textContent = rags.filter((r) => r.standing).length;
 }
 
@@ -586,6 +671,8 @@ const net = new Net({
   resetArena,
   onHit: (res) => arsenal.onHit(res),
   knock: knockMe,
+  shot: hurtMe,
+  pick: pickGun,
   blast: blastMe,
   makePuppet(index, x, z) {
     const r = new Ragdoll(world, scene, x, z, 0, index);

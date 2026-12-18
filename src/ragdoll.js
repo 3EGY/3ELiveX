@@ -96,6 +96,9 @@ export class Ragdoll {
     this.think = 1 + Math.random() * 3;
     // السلوك
     this.persona = PERSONAS[index % PERSONAS.length];
+    this.gun = null; // مسدس في إيده اليمين
+    this.aimAt = null;
+    this.shots = 0;
     this.mode = 'calm'; // calm | surrender | flee | attack | call
     this.modeT = 0;
     this.aimed = false; // اللاعب موجّه السلاح عليه دلوقتي (main.js بيحددها كل فريم)
@@ -200,6 +203,33 @@ export class Ragdoll {
     }
   }
 
+  // ---------- المسدس ----------
+  giveGun() {
+    if (this.gun) return;
+    this.persona = 'fighter';
+    const g = new THREE.Group();
+    const metal = new THREE.MeshStandardMaterial({ color: 0x3a4052, roughness: 0.45, metalness: 0.3 });
+    const barrel = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.2, 0.065), metal);
+    barrel.position.set(0, -0.21, 0.01);
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.05, 0.1), metal);
+    grip.position.set(0, -0.15, -0.05);
+    g.add(barrel, grip);
+    this.parts.lArmR.mesh.add(g);
+    // نص المسلحين مبيستسلموش وهما بيهجموا
+    this.gun = { mesh: g, cd: 1, brave: Math.random() < 0.5 };
+  }
+
+  removeGun() {
+    if (!this.gun) return;
+    this.parts.lArmR.mesh.remove(this.gun.mesh);
+    this.gun = null;
+  }
+
+  muzzle() {
+    const b = this.parts.lArmR.body;
+    return b.position.vadd(b.quaternion.vmult(new CANNON.Vec3(0, -0.32, 0.01)));
+  }
+
   get standing() {
     if (this.puppet) return this.netStanding;
     return this.alive && this.balance > 0.6;
@@ -288,6 +318,12 @@ export class Ragdoll {
       const w = 0.5 + 0.45 * Math.sin(this.modeT * 9);
       this.align('uArmR', set(right.x * (0.4 + w * 0.6), -1, right.z * (0.4 + w * 0.6)), 9);
       this.align('lArmR', set(right.x * w, -1, right.z * w), 5);
+    } else if (this.pose === 'aim' && this.aimAt) {
+      // الإيد اليمين ممدودة ناحية الهدف
+      const s = this.parts.uArmR.body.position;
+      const d = set(s.x - this.aimAt.x, s.y - this.aimAt.y, s.z - this.aimAt.z);
+      this.align('uArmR', d, 9);
+      this.align('lArmR', d, 6);
     } else if (this.pose === 'reach') {
       // الإيدين لقدام (هجوم)
       this.align('uArmL', set(-fwd.x, 0.15, -fwd.z), 5);
@@ -380,7 +416,8 @@ export class Ragdoll {
 
     // السلاح متوجه عليه: يرفع إيده (إلا لو بيهجم وقرب منك خلاص)
     if (ctx && ctx.armed && this.aimed && dist < 25 && this.balance > 0.6 &&
-        this.mode !== 'surrender' && !(this.mode === 'attack' && dist < 2.2)) {
+        this.mode !== 'surrender' && !(this.mode === 'attack' && dist < 2.2) &&
+        !(this.gun && this.gun.brave && this.mode === 'attack')) {
       this.setMode('surrender');
     }
 
@@ -397,6 +434,31 @@ export class Ragdoll {
       }
       case 'attack': {
         if (!pl) { this.setMode('calm'); return; }
+        if (this.gun) {
+          // بالمسدس: بيقف على مسافة ويصوّب ويضرب
+          const want = dist > 11 ? 1 : dist < 4 ? -1 : 0;
+          this.goal.set(want * dx / (dist || 1), 0, want * dz / (dist || 1));
+          this.speed = want > 0 ? 3.2 : want < 0 ? 2 : 0;
+          facePlayer();
+          lookPlayer();
+          this.pose = 'aim';
+          this.aimAt = pl.head;
+          this.gun.cd -= dt;
+          if (this.gun.cd <= 0 && this.balance > 0.8 && this.modeT > 0.7 && dist < 26) {
+            // بيضرب بس لو إيده متوجهة فعلاً
+            const a = this.parts.lArmR.body.quaternion.vmult(DOWN);
+            const m = this.muzzle();
+            const tx = pl.head.x - m.x, ty = pl.head.y - 0.35 - m.y, tz = pl.head.z - m.z;
+            const tl = Math.hypot(tx, ty, tz) || 1;
+            if ((a.x * tx + a.y * ty + a.z * tz) / tl > 0.75) {
+              ctx.onShoot?.(this, m);
+              this.gun.cd = 0.7 + Math.random() * 0.7;
+              this.shots++;
+            }
+          }
+          if (this.modeT > 22) this.setMode('calm');
+          return;
+        }
         this.goal.set(dx / (dist || 1), 0, dz / (dist || 1));
         this.speed = dist > 1.3 ? 3.6 : 0;
         facePlayer();
@@ -548,6 +610,7 @@ export class Ragdoll {
     let f = (this.alive ? 1 : 0) | (this.standing ? 2 : 0);
     let i = 0;
     for (const n in this.parts) { if (this.parts[n].wound || this.parts[n].severed) f |= 4 << i; i++; }
+    if (this.gun) f |= 1 << 14;
     return f;
   }
 
@@ -557,6 +620,7 @@ export class Ragdoll {
     this.netStanding = !!(flags & 2);
     let i = 0;
     for (const n in this.parts) { this.parts[n].wound = !!(flags & (4 << i)); i++; }
+    if (flags & (1 << 14)) this.giveGun(); else this.removeGun();
   }
 
   puppetUpdate(dt, buf, off) {
@@ -605,6 +669,12 @@ export class Ragdoll {
     this.clock += dt;
     if (this.crippled && this.alive) { this.stun = Math.max(this.stun, 0.5); }
     this.brain(dt, arena, ctx);
+    // بيوقّع المسدس لو استسلم أو مات أو اتشال أو إيده اتقطعت
+    if (this.gun && ctx && (!this.alive || this.mode === 'surrender' || this.grabbed || this.parts.lArmR.severed || this.parts.uArmR.severed)) {
+      const m = this.muzzle();
+      this.removeGun();
+      ctx.onDrop?.(this, m);
+    }
     // النزيف
     if (this.bleed > 0 && this.alive) {
       this.health -= this.bleed * dt;
