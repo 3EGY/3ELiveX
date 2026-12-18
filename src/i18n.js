@@ -32,6 +32,7 @@ const DICT = {
     layoutReset: 'الأماكن الأصلية',
     layoutDone: 'تم',
     mpTitle: '👥 لعب جماعي (لحد 8 لاعبين)',
+    mpName: 'اسمك (بيبان لصحابك)',
     mpHost: 'اعمل غرفة',
     mpJoin: 'ادخل',
     mpLeave: 'اخرج من الغرفة',
@@ -159,6 +160,7 @@ const DICT = {
     layoutReset: 'Defaults',
     layoutDone: 'Done',
     mpTitle: '👥 Multiplayer (up to 8 players)',
+    mpName: 'Your name (shown to friends)',
     mpHost: 'Host a room',
     mpJoin: 'Join',
     mpLeave: 'Leave room',
@@ -266,6 +268,10 @@ export function setLang(l) {
   document.querySelectorAll('[data-i18n]').forEach((el) => {
     const v = DICT[lang][el.dataset.i18n];
     if (typeof v === 'string') el.textContent = v;
+  });
+  document.querySelectorAll('[data-i18n-ph]').forEach((el) => {
+    const v = DICT[lang][el.dataset.i18nPh];
+    if (typeof v === 'string') el.placeholder = v;
   });
 }
 

@@ -104,3 +104,4 @@ summary{cursor:pointer;color:var(--acc2);font-weight:700}
 #edgeL{left:0;background:linear-gradient(90deg,#ff7a1a33,transparent)}
 #edgeR{right:0;background:linear-gradient(270deg,#ff7a1a33,transparent)}
 .edge.on{opacity:1}
+#nameIn{width:100%;box-sizing:border-box;margin-bottom:8px;padding:8px 10px;background:#0006;color:#fff;border:1px solid var(--line);border-radius:10px;font:inherit}

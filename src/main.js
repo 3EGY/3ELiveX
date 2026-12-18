@@ -677,6 +677,7 @@ const net = new Net({
   onHit: (res) => arsenal.onHit(res),
   knock: knockMe,
   shot: hurtMe,
+  name: () => settings.name || '',
   pick: pickGun,
   blast: blastMe,
   makePuppet(index, x, z) {
@@ -716,6 +717,9 @@ function clientReset() {
   arsenal.select(0);
   for (const w of WEAPONS) if (w.mag) arsenal.ammo[w.id] = w.mag;
 }
+const nameIn = document.getElementById('nameIn');
+nameIn.value = settings.name || '';
+nameIn.addEventListener('input', () => { settings.name = nameIn.value.trim().slice(0, 16); save(); });
 const mpStatus = document.getElementById('mpStatus');
 const roomTag = document.getElementById('roomTag');
 const roomIn = document.getElementById('roomIn');

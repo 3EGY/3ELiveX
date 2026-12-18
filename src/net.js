@@ -20,6 +20,33 @@ const arr = (v) => [r2(v.x), r2(v.y), r2(v.z)];
 const vec = (a, o = 0) => new THREE.Vector3(a[o], a[o + 1], a[o + 2]);
 const toF32 = (b) => (b instanceof ArrayBuffer ? new Float32Array(b) : new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)));
 const tmpV = new THREE.Vector3();
+// النصوص العربي بتتشوّه في التغليف الثنائي، فبنبعتها مشفرة ASCII
+const enc = (s) => encodeURIComponent(s || '');
+const dec = (s) => { try { return typeof s === 'string' ? decodeURIComponent(s) : ''; } catch (e) { return ''; } };
+
+// اسم اللاعب فوق راسه
+function nameSprite(text, color) {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 64;
+  const g = c.getContext('2d');
+  g.font = 'bold 30px system-ui, sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  const w = Math.min(250, g.measureText(text).width + 28);
+  g.fillStyle = 'rgba(0,0,0,0.6)';
+  g.beginPath();
+  g.roundRect((256 - w) / 2, 8, w, 48, 14);
+  g.fill();
+  g.fillStyle = '#' + new THREE.Color(color).getHexString();
+  g.fillText(text, 128, 33);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
+  s.scale.set(1.1, 0.275, 1);
+  s.position.y = 0.42;
+  s.renderOrder = 30;
+  return s;
+}
 
 function makeAvatar(color) {
   const g = new THREE.Group();
@@ -34,9 +61,16 @@ function makeAvatar(color) {
   headG.add(head, visor);
   const gun = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.09, 0.42), dark);
   gun.position.set(0.24, -0.38, -0.32);
-  g.add(body, headG, gun);
+  // إيدين ممدودين لقدام
+  const armGeo = new THREE.CapsuleGeometry(0.06, 0.42, 4, 8);
+  const armR = new THREE.Mesh(armGeo, mat);
+  armR.rotation.x = Math.PI / 2.4;
+  armR.position.set(0.26, -0.5, -0.2);
+  const armL = armR.clone();
+  armL.position.x = -0.26;
+  g.add(body, headG, gun, armR, armL);
   g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
-  g.userData = { headG, gun, tgt: new THREE.Vector3(), yaw: 0, pitch: 0, dead: false, fall: 0 };
+  g.userData = { headG, gun, color, tgt: new THREE.Vector3(), yaw: 0, pitch: 0, dead: false, fall: 0, name: '', label: null };
   return g;
 }
 
@@ -184,6 +218,7 @@ export class Net {
         rp.eye.set(m.e[0], m.e[1], m.e[2]);
         rp.fwd.set(m.f[0], m.f[1], m.f[2]);
         rp.yaw = m.y; rp.pitch = m.p; rp.w = m.w; rp.hp = m.hp; rp.dead = m.d; rp.armed = m.a;
+        if (typeof m.n === 'string') { rp.name = dec(m.n).slice(0, 16); this.setAvatarName(rp.id, rp.name); }
         rp.ge = m.ge ? vec(m.ge) : null;
         rp.gf = m.gf ? vec(m.gf) : null;
         if (rp.grab && m.hd) rp.grab.dist = m.hd;
@@ -344,8 +379,8 @@ export class Net {
     }
     const m = this.me();
     const pl = this.g.player;
-    const players = [['host', ...arr(m.eye), r2(m.yaw), r2(m.pitch), this.g.arsenal.current, Math.round(pl.hp), pl.dead ? 1 : 0, COLORS[0], this.g.playing ? 1 : 0]];
-    for (const rp of this.remotes.values()) players.push([rp.id, ...arr(rp.eye), r2(rp.yaw), r2(rp.pitch), rp.w, Math.round(rp.hp), rp.dead ? 1 : 0, rp.color, 1]);
+    const players = [['host', ...arr(m.eye), r2(m.yaw), r2(m.pitch), this.g.arsenal.current, Math.round(pl.hp), pl.dead ? 1 : 0, COLORS[0], this.g.playing ? 1 : 0, enc(this.g.name())]];
+    for (const rp of this.remotes.values()) players.push([rp.id, ...arr(rp.eye), r2(rp.yaw), r2(rp.pitch), rp.w, Math.round(rp.hp), rp.dead ? 1 : 0, rp.color, 1, enc(rp.name)]);
     const msg = {
       t: 'sn', b: buf.buffer, rg: meta, np: props.length, pv: this.g.props.version,
       pl: players, gr: this.g.arsenal.grenades.map((g) => arr(g.body.position)),
@@ -442,6 +477,7 @@ export class Net {
       alive.add(p[0]);
       if (!p[10]) continue; // المضيف لسه في القائمة
       this.updateAvatar(p[0], p[9], [p[1], p[2], p[3]], p[4], p[5], p[6], !!p[8], 0);
+      this.setAvatarName(p[0], dec(p[11]));
     }
     for (const id of [...this.avatars.keys()]) if (!alive.has(id)) this.removeAvatar(id);
     this.playerCount = m.pl.length;
@@ -479,7 +515,7 @@ export class Net {
       const m = this.me();
       const a = this.g.arsenal;
       const pl = this.g.player;
-      const msg = { t: 'st', e: arr(m.eye), f: arr(m.fwd), y: r2(m.yaw), p: r2(m.pitch), w: a.current, hp: Math.round(pl.hp), d: pl.dead, a: armed };
+      const msg = { t: 'st', e: arr(m.eye), f: arr(m.fwd), y: r2(m.yaw), p: r2(m.pitch), w: a.current, hp: Math.round(pl.hp), d: pl.dead, a: armed, n: enc(this.g.name()) };
       if (a.held) {
         const g = a.aimRay(a.grabFrom || a.aim);
         msg.ge = arr(g.eye);
@@ -491,6 +527,16 @@ export class Net {
   }
 
   // ---------- شكل اللاعبين التانيين ----------
+  setAvatarName(id, name) {
+    const a = this.avatars.get(id);
+    if (!a || a.userData.name === name) return;
+    const u = a.userData;
+    if (u.label) { a.remove(u.label); u.label.material.map.dispose(); }
+    u.name = name;
+    u.label = name ? nameSprite(name, u.color) : null;
+    if (u.label) a.add(u.label);
+  }
+
   updateAvatar(id, color, eye, yaw, pitch, w, dead, dt) {
     let a = this.avatars.get(id);
     if (!a) {
