@@ -114,7 +114,9 @@ function spawnAtAim() {
   z = Math.max(-lim, Math.min(lim, z));
   let idx = freeIndex();
   if (idx < 0) { const old = rags.shift(); old.dispose(); idx = old.index; }
-  rags.push(new Ragdoll(world, scene, x, z, Math.atan2(eye.x - x, eye.z - z), idx));
+  const nr = new Ragdoll(world, scene, x, z, Math.atan2(eye.x - x, eye.z - z), idx);
+  if (xrayOn) nr.setXray(true);
+  rags.push(nr);
   updateCount();
 }
 
@@ -141,8 +143,10 @@ function updateAim(armed) {
 const behaviorCtx = {
   player: { x: 0, z: 0, head: camera.position },
   armed: false,
+  effects,
   onAttack(rag, type, dx, dz) {
     if (!playing) return;
+    if (!player.hurt(type === 'push' ? 18 : 10)) { sfx.shield(); return; }
     player.knock(dx, dz, type);
     sfx.punch();
     if (type === 'push') setTimeout(() => sfx.fall(), 250);
@@ -160,6 +164,51 @@ const behaviorCtx = {
     }
   },
 };
+
+// رؤية الأشعة: العضم بيبان من ورا الحيطان، ولونه على حسب الصحة
+let xrayOn = false;
+function setXray(on) {
+  xrayOn = on;
+  for (const r of rags) r.setXray(on);
+  document.getElementById('xrayTag').hidden = !on;
+}
+
+// الصحة والذخيرة على الشاشة
+const hpFill = document.getElementById('hpFill');
+const hpText = document.getElementById('hpText');
+const ammoEl = document.getElementById('ammo');
+const deadEl = document.getElementById('deadMsg');
+const shieldEl = document.getElementById('shield');
+function updateVitals() {
+  hpFill.style.width = player.hp + '%';
+  hpFill.style.background = player.hp > 50 ? '#20c7b5' : player.hp > 25 ? '#ffc93c' : '#ff3b3b';
+  hpText.textContent = Math.ceil(player.hp);
+  deadEl.hidden = !player.dead;
+  shieldEl.hidden = !(player.shieldT > 0);
+}
+function updateAmmo() {
+  const w = arsenal.weapon;
+  if (!w.mag) { ammoEl.hidden = true; return; }
+  ammoEl.hidden = false;
+  ammoEl.textContent = arsenal.reloading ? t('reloading') : `${arsenal.ammo[w.id]} / ${w.mag}`;
+  ammoEl.classList.toggle('low', arsenal.ammo[w.id] <= Math.ceil(w.mag / 4));
+}
+arsenal.onAmmo = updateAmmo;
+arsenal.onHeal = (who) => { if (who === 'self') player.heal(30); };
+arsenal.onBlast = (c, radius) => {
+  const p = player.body.position;
+  const d = Math.hypot(p.x - c.x, p.y + 0.8 - c.y, p.z - c.z);
+  if (d < radius) {
+    const f = 1 - d / radius;
+    if (player.hurt(80 * f * f)) {
+      const l = Math.hypot(p.x - c.x, p.z - c.z) || 1;
+      player.knock((p.x - c.x) / l, (p.z - c.z) / l, f > 0.4 ? 'push' : 'punch');
+      hurtEl.classList.remove('on'); void hurtEl.offsetWidth; hurtEl.classList.add('on');
+    }
+  }
+};
+player.onDeath = () => { arsenal.release(false); arsenal.holder.visible = false; sfx.voice('groan', 0.8); };
+player.onRespawn = () => { arsenal.holder.visible = true; arsenal.select(0); };
 
 world.addEventListener('preStep', () => {
   for (const r of rags) r.applyBalance();
@@ -188,7 +237,11 @@ function resetArena() {
   props.spawn();
   spawnRagdolls();
   player.reset();
+  player.hp = 100;
+  player.dead = false;
   arsenal.select(0);
+  for (const w of WEAPONS) if (w.mag) arsenal.ammo[w.id] = w.mag;
+  if (xrayOn) for (const r of rags) r.setXray(true);
 }
 
 // ---------- الواجهة ----------
@@ -407,15 +460,17 @@ function step(dt) {
       timeScale = timeScale === 1 ? 0.25 : 1;
       slowTag.hidden = timeScale === 1;
     }
-    if (input.wasPressed('KeyR')) resetArena();
+    if (input.wasPressed('KeyT')) resetArena();
+    if (input.wasPressed('KeyX') || input.wasPressed('XRay')) setXray(!xrayOn);
     if (input.wasPressed('KeyF') || input.wasPressed('Spawn')) spawnAtAim();
     arsenal.timeScale = timeScale;
     player.update(dt, input);
-    arsenal.update(dt, input);
+    if (!player.dead) arsenal.update(dt, input);
+    updateVitals();
     if (arsenal.recoil) { player.pitch += arsenal.recoil; arsenal.recoil = 0; }
   }
 
-  const armed = playing && !vr.active ? isArmed(arsenal.weapon) && !arsenal.held : vr.active && isArmed(arsenal.weapon);
+  const armed = !player.dead && (playing && !vr.active ? isArmed(arsenal.weapon) && !arsenal.held : vr.active && isArmed(arsenal.weapon));
   updateAim(armed);
   behaviorCtx.armed = armed;
   behaviorCtx.player.x = player.body.position.x;

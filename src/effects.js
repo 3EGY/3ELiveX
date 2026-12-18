@@ -71,6 +71,31 @@ export class Effects {
     }
   }
 
+  // نقطة دم بتنقط من جرح
+  drip(x, y, z) {
+    if (this.bloodLevel === 'off') return;
+    this._v = this._v || new THREE.Vector3();
+    this._p = this._p || new THREE.Vector3();
+    this._p.set(x + (Math.random() - 0.5) * 0.1, y, z + (Math.random() - 0.5) * 0.1);
+    this._v.set((Math.random() - 0.5) * 0.3, -0.2, (Math.random() - 0.5) * 0.3);
+    this.spawn(this._p, this._v, 0.016 + Math.random() * 0.012, 0x8a0e0e, 2, true);
+  }
+
+  // دفقة دم من مكان قطع
+  spurt(x, y, z, dx, dy, dz, k = 1) {
+    if (this.bloodLevel === 'off' || k <= 0) return;
+    this._v = this._v || new THREE.Vector3();
+    this._p = this._p || new THREE.Vector3();
+    const l = Math.hypot(dx, dy, dz) || 1;
+    const n = this.bloodLevel === 'full' ? 3 : 1;
+    for (let i = 0; i < n; i++) {
+      const sp = (1.2 + Math.random() * 1.8) * k;
+      this._p.set(x, y, z);
+      this._v.set(dx / l * sp + (Math.random() - 0.5) * 0.6, dy / l * sp + 0.6 + Math.random() * 0.6, dz / l * sp + (Math.random() - 0.5) * 0.6);
+      this.spawn(this._p, this._v, 0.02 + Math.random() * 0.02, Math.random() < 0.5 ? 0x8a0e0e : 0xa51414, 1.5, true);
+    }
+  }
+
   sparks(point, normal) {
     const v = new THREE.Vector3();
     for (let i = 0; i < 6; i++) {

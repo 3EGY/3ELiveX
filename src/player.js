@@ -31,10 +31,41 @@ export class Player {
     this.grounded = false;
     this.vrYaw = null;
     this.rig = null;
+    this.hp = 100;
+    this.dead = false;
+    this.deathT = 0;
+    this.shieldT = 0; // حماية بعد الرجوع
     this.downT = 0; // وقت الوقوع على الأرض
     this.down = 0; // 0 واقف، 1 على الأرض (للكاميرا)
     this.shake = 0;
     this.reset();
+  }
+
+  // ضرر على اللاعب. بيرجع false لو محمي أو ميت
+  hurt(amount) {
+    if (this.dead || this.shieldT > 0) return false;
+    this.hp -= amount;
+    if (this.hp <= 0) {
+      this.hp = 0;
+      this.dead = true;
+      this.deathT = 0;
+      this.deathPos = { x: this.body.position.x, y: this.body.position.y, z: this.body.position.z };
+      this.onDeath?.();
+    }
+    return true;
+  }
+
+  heal(amount) {
+    if (this.dead) return;
+    this.hp = Math.min(100, this.hp + amount);
+  }
+
+  respawn() {
+    this.reset();
+    this.hp = 100;
+    this.dead = false;
+    this.shieldT = 3;
+    this.onRespawn?.();
   }
 
   // ضربة من مانيكان: punch = لكمة، push = زقة توقعك على الأرض
@@ -104,6 +135,15 @@ export class Player {
 
     const v = this.body.velocity;
     this.shake = Math.max(0, this.shake - dt);
+    this.shieldT = Math.max(0, this.shieldT - dt);
+    if (this.dead) {
+      // كاميرا الموت: بتلف فوق مكانك، وبعدين ترجع
+      this.deathT += dt;
+      const f = Math.max(0, 1 - dt * 3);
+      if (this.grounded) { v.x *= f; v.z *= f; }
+      if (this.deathT > 4) this.respawn();
+      return;
+    }
     if (this.downT > 0) {
       // واقع على الأرض: مفيش تحكم، وبيتزحلق لحد ما يقف
       this.downT -= dt;
@@ -128,6 +168,15 @@ export class Player {
     if (this.vrYaw !== null && this.rig) {
       // الـ VR: بنحرك الـ rig (الرجلين)، والنظارة بتحرك الكاميرا جواه
       this.rig.position.set(p.x, p.y - R, p.z);
+      return;
+    }
+    if (this.dead && this.deathPos) {
+      const a = this.yaw + this.deathT * 0.5;
+      const r = 2 + this.deathT * 0.6;
+      const h = 1.2 + this.deathT * 0.7;
+      const c = this.deathPos;
+      this.camera.position.set(c.x + Math.sin(a) * r, c.y + h, c.z + Math.cos(a) * r);
+      this.camera.lookAt(c.x, c.y, c.z);
       return;
     }
     const d = this.down * this.down * (3 - 2 * this.down);

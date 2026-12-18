@@ -82,8 +82,54 @@ export const sfx = {
       o.start(t + at); o.stop(t + at + 0.3);
     }
   },
+  shield() { thump(600, 0.15, 0.3); burst({ dur: 0.15, freq: 3000, type: 'bandpass', q: 6, gain: 0.25 }); },
   punch() { thump(90, 0.15, 1); burst({ dur: 0.08, freq: 900, gain: 0.5 }); },
   fall() { thump(55, 0.35, 1.1); burst({ dur: 0.2, freq: 400, gain: 0.5 }); },
+  reload() { burst({ dur: 0.07, freq: 3000, type: 'highpass', gain: 0.35 }); setTimeout(() => burst({ dur: 0.06, freq: 2200, type: 'bandpass', q: 4, gain: 0.35 }), 160); },
+  reloadDone() { burst({ dur: 0.06, freq: 2600, type: 'bandpass', q: 5, gain: 0.45 }); thump(400, 0.04, 0.2); },
+  empty() { burst({ dur: 0.03, freq: 4000, type: 'highpass', gain: 0.3 }); },
+  slash() { burst({ dur: 0.12, freq: 2400, type: 'bandpass', q: 1.2, gain: 0.5, rate: 1.4 }); thump(140, 0.08, 0.4); },
+  bandage() { burst({ dur: 0.35, freq: 1800, type: 'bandpass', q: 0.8, gain: 0.25, rate: 0.8 }); },
+  // صوت إنساني متولد: نغمة بتهتز وبتعدي على فلاتر شبه الحنجرة
+  voice(kind, pitch = 1) {
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const shapes = {
+      scream: { f: [520, 760, 480], dur: 0.7, gain: 0.32, vib: 9 },
+      hurt: { f: [300, 420, 260], dur: 0.32, gain: 0.35, vib: 5 },
+      gasp: { f: [380, 460, 400], dur: 0.22, gain: 0.25, vib: 0 },
+      groan: { f: [180, 150, 110], dur: 0.9, gain: 0.32, vib: 3 },
+    };
+    const s = shapes[kind] || shapes.hurt;
+    const o = ctx.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(s.f[0] * pitch, t);
+    o.frequency.linearRampToValueAtTime(s.f[1] * pitch, t + s.dur * 0.3);
+    o.frequency.linearRampToValueAtTime(s.f[2] * pitch, t + s.dur);
+    if (s.vib) {
+      const lfo = ctx.createOscillator();
+      const lg = ctx.createGain();
+      lfo.frequency.value = s.vib;
+      lg.gain.value = 14 * pitch;
+      lfo.connect(lg).connect(o.frequency);
+      lfo.start(t); lfo.stop(t + s.dur);
+    }
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(s.gain, t + 0.04);
+    g.gain.setValueAtTime(s.gain, t + s.dur * 0.7);
+    g.gain.exponentialRampToValueAtTime(0.001, t + s.dur);
+    // فورمانتات (زي حرف "آ")
+    for (const [fq, q, amp] of [[800 * pitch, 6, 1], [1250 * pitch, 8, 0.6], [2600, 10, 0.25]]) {
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass'; bp.frequency.value = fq; bp.Q.value = q;
+      const ag = ctx.createGain();
+      ag.gain.value = amp;
+      o.connect(bp).connect(ag).connect(g);
+    }
+    g.connect(master);
+    o.start(t); o.stop(t + s.dur + 0.05);
+  },
   boom() { burst({ dur: 1.1, freq: 1400, gain: 1.2, rate: 0.5 }); thump(60, 0.8, 1.2); },
   throw() { burst({ dur: 0.2, freq: 700, type: 'bandpass', q: 1.5, gain: 0.4, rate: 0.7 }); },
 };

@@ -140,7 +140,7 @@ export class VR {
       if (hand === 'left') {
         input.vr.x = Math.abs(ax) > 0.15 ? ax : 0;
         input.vr.y = Math.abs(ay) > 0.15 ? ay : 0;
-        input.vr.run = b(3);
+        if (edge(3)) input.pressed.add('XRay');
         if (edge(4)) input.pressed.add('Spawn');
         if (edge(5)) input.pressed.add('KeyR');
       } else {

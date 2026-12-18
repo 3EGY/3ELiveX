@@ -2,6 +2,11 @@ import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { GROUP, ALL, MAT, syncMesh } from './physics.js';
+import { sfx } from './audio.js';
+
+// الأجزاء اللي ممكن تتقطع، والضرر اللازم
+const CUTTABLE = { uArmL: 40, lArmL: 32, uArmR: 40, lArmR: 32, uLegL: 55, lLegL: 45, uLegR: 55, lLegR: 45, head: 85 };
+const BONE_MAT = new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true, opacity: 0.9 });
 
 // أجزاء الجسم: الاسم، الشكل، النص-مقاس، المركز وهو واقف (الرجلين على y=0)، الكتلة، معامل الضرر
 const PARTS = [
@@ -99,6 +104,15 @@ export class Ragdoll {
     this.attackCd = 0;
     this.attacks = 0;
     this.called = false;
+    this.jointOf = {};
+    this.bleed = 0; // نزيف: صحة في الثانية
+    this.stumps = []; // أماكن القطع اللي بتنزف
+    this.crippled = false;
+    this.voicePitch = 0.85 + Math.random() * 0.35;
+    this.lastVoice = -10;
+    this.clock = 0;
+    this.dripT = 0;
+    this.xray = false;
     this.parts = {};
     this.bodies = [];
     this.constraints = [];
@@ -150,7 +164,14 @@ export class Ragdoll {
         mesh.add(visor);
       }
 
-      this.parts[name] = { body, mesh, mat, dmg: 0 };
+      // عضم بيظهر في رؤية الأشعة
+      const bone = new THREE.Mesh(mesh.geometry, BONE_MAT.clone());
+      bone.scale.setScalar(name === 'head' ? 0.7 : 0.45);
+      bone.renderOrder = 20;
+      bone.visible = false;
+      mesh.add(bone);
+
+      this.parts[name] = { body, mesh, mat, bone, dmg: 0, cutDmg: 0, severed: false };
       this.bodies.push(body);
       this.meshes.push(mesh);
     }
@@ -170,6 +191,7 @@ export class Ragdoll {
       });
       world.addConstraint(c);
       this.constraints.push(c);
+      this.jointOf[b] = { c, parent: a, pivot: c.pivotA.clone() };
     }
   }
 
@@ -298,6 +320,8 @@ export class Ragdoll {
 
   setMode(m) {
     if (this.mode === m) return;
+    if (m === 'surrender') this.say('gasp');
+    else if (m === 'flee' && Math.random() < 0.6) this.say('scream');
     this.mode = m;
     this.modeT = 0;
     this.unaimedT = 0;
@@ -431,23 +455,73 @@ export class Ragdoll {
   }
 
   // ضربة: الجزء اللي اتضرب، الضرر، الدفعة (Vec3)، نقطة الإصابة
-  hit(body, damage, impulse, point, bloodLevel) {
+  hit(body, damage, impulse, point, bloodLevel, opts = {}) {
     const part = this.parts[body.part];
     const real = damage * body.dmgMul;
     const wasAlive = this.alive;
     this.health -= real;
+    if (opts.bleed && bloodLevel !== 'off') { this.bleed = Math.min(14, this.bleed + opts.bleed); part.wound = true; }
+    if (opts.cut && bloodLevel !== 'off' && CUTTABLE[body.part] && !part.severed) {
+      part.cutDmg += real;
+      if (part.cutDmg >= CUTTABLE[body.part] && (body.part !== 'head' || bloodLevel === 'full')) this.sever(body.part);
+    }
     part.dmg = Math.min(1, part.dmg + real / 70);
     if (bloodLevel !== 'off') part.mat.color.copy(part.mesh.userData.base).lerp(BRUISE, part.dmg * (bloodLevel === 'full' ? 0.85 : 0.45));
     body.applyImpulse(impulse, point.vsub(body.position));
     const push = impulse.length();
     this.stun = Math.max(this.stun, Math.min(4, 0.5 + push * 0.12 + real * 0.02));
     if (this.health <= 0 && this.alive) this.die();
-    else if (this.mode !== 'attack') {
+    if (wasAlive) this.say(!this.alive ? 'groan' : real > 22 ? 'scream' : 'hurt');
+    if (!this.alive) { /* مات */ } else if (this.mode !== 'attack') {
       // المقاتل ساعات بيرد الضربة، والباقيين بيهربوا
       if (this.persona === 'fighter' && Math.random() < 0.5) this.setMode('attack');
       else { this.fear = Math.max(this.fear, 6); this.setMode('flee'); }
     }
     return { killed: wasAlive && !this.alive, damage: real };
+  }
+
+  // صوت بالمسافة اللي بين المرات
+  say(kind) {
+    if (this.clock - this.lastVoice < 0.45) return;
+    this.lastVoice = this.clock;
+    sfx.voice(kind, this.voicePitch);
+  }
+
+  // قطع جزء: بيتفك من الجسم، ومكان القطع بينزف
+  sever(name) {
+    const j = this.jointOf[name];
+    const part = this.parts[name];
+    if (!j || part.severed) return;
+    this.world.removeConstraint(j.c);
+    part.severed = true;
+    this.stumps.push({ body: this.parts[j.parent].body, pivot: j.pivot, t: 5 });
+    this.bleed = Math.min(14, this.bleed + 5);
+    if (name === 'head') { this.health = 0; this.die(); return; }
+    if (name.includes('Leg')) { this.crippled = true; this.health -= 25; }
+    else this.health -= 12;
+    if (this.health <= 0) this.die();
+  }
+
+  // ضمادة: توقف النزيف وترجّع شوية صحة
+  bandage() {
+    if (!this.alive) return false;
+    this.bleed = 0;
+    for (const s of this.stumps) s.t = 0;
+    this.health = Math.min(100, this.health + 30);
+    for (const n in this.parts) this.parts[n].wound = false;
+    return true;
+  }
+
+  setXray(on) {
+    this.xray = on;
+    for (const n in this.parts) {
+      const p = this.parts[n];
+      p.mat.transparent = on;
+      p.mat.opacity = on ? 0.16 : 1;
+      p.mat.depthWrite = !on;
+      p.mat.needsUpdate = true;
+      p.bone.visible = on;
+    }
   }
 
   die() {
@@ -458,15 +532,50 @@ export class Ragdoll {
   }
 
   update(dt, arena = 18, ctx = null) {
+    this.clock += dt;
+    if (this.crippled && this.alive) { this.stun = Math.max(this.stun, 0.5); }
     this.brain(dt, arena, ctx);
+    // النزيف
+    if (this.bleed > 0 && this.alive) {
+      this.health -= this.bleed * dt;
+      this.bleed = Math.max(0, this.bleed - dt * 0.15);
+      if (this.health <= 0) { this.die(); this.say('groan'); }
+    }
+    const fx = ctx && ctx.effects;
+    if (fx && fx.bloodLevel !== 'off') {
+      this.dripT -= dt;
+      if (this.bleed > 0.2 && this.dripT <= 0) {
+        this.dripT = Math.max(0.05, 0.5 / this.bleed);
+        const wounded = Object.values(this.parts).filter((p) => p.wound);
+        const p = (wounded.length ? wounded[Math.floor(Math.random() * wounded.length)] : this.parts.chest).body.position;
+        fx.drip(p.x, p.y, p.z);
+      }
+      for (const s of this.stumps) {
+        if (s.t <= 0) continue;
+        s.t -= dt;
+        if (Math.random() < 0.6) {
+          const w = s.body.position.vadd(s.body.quaternion.vmult(s.pivot));
+          const d = s.body.quaternion.vmult(s.pivot);
+          fx.spurt(w.x, w.y, w.z, d.x, d.y, d.z, Math.min(1, s.t / 3) * (this.alive ? 1 : 0.4));
+        }
+      }
+    }
+    if (this.xray) {
+      const k = Math.max(0, Math.min(1, this.health / 100));
+      for (const n in this.parts) {
+        const p = this.parts[n];
+        p.bone.material.color.setRGB(1 - k * 0.6, 0.35 + k * 0.6, 0.4 + k * 0.4);
+        if (p.wound || p.severed) p.bone.material.color.setRGB(1, 0.2 + 0.2 * Math.sin(this.clock * 10), 0.2);
+      }
+    }
     if (this.alive) {
       if (this.grabbed) this.stun = Math.max(this.stun, 0.8);
       if (this.stun > 0) {
         this.stun -= dt;
         this.balance = Math.max(0, this.balance - dt * 10);
       } else {
-        // بيقوم تاني بالراحة
-        this.balance = Math.min(1, this.balance + dt * 0.7);
+        // بيقوم تاني بالراحة (إلا لو رجله اتقطعت)
+        if (!this.crippled) this.balance = Math.min(1, this.balance + dt * 0.7);
       }
       // لو وقع من بره الساحة
       if (this.parts.pelvis.body.position.y < -5) this.die();

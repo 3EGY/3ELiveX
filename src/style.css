@@ -66,3 +66,16 @@ summary{cursor:pointer;color:var(--acc2);font-weight:700}
 #devTag{position:absolute;top:52px;left:16px;background:#0008;padding:4px 10px;border-radius:8px;font-size:12px;color:var(--mute)}
 #lockToast{position:absolute;top:60px;left:50%;transform:translateX(-50%);width:min(560px,92vw);background:#2a1606ee;border:1px solid var(--acc);color:var(--ink);padding:10px 14px;border-radius:10px;font-size:14px;line-height:1.6;text-align:center}
 .pad{margin:12px 0 0;text-align:center;color:var(--acc2);font-weight:700}
+
+#vitals{position:absolute;bottom:18px;left:16px;display:flex;align-items:center;gap:8px;background:#0009;padding:6px 10px;border-radius:8px;direction:ltr}
+#hpBar{width:150px;height:10px;background:#ffffff22;border-radius:5px;overflow:hidden}
+#hpFill{height:100%;width:100%;background:#20c7b5;transition:width .2s}
+#hpText{font-size:15px;min-width:28px}
+#ammo{position:absolute;bottom:18px;right:16px;background:#0009;padding:6px 12px;border-radius:8px;font-size:18px;font-weight:800;direction:ltr}
+#ammo.low{color:#ff7a5a}
+#shield{position:absolute;bottom:56px;left:16px;background:#20c7b5;color:#04201d;font-weight:800;padding:3px 10px;border-radius:8px;font-size:13px}
+#xrayTag{position:absolute;top:14px;left:50%;transform:translateX(-50%);margin-top:34px;background:#6c8cff;color:#fff;font-weight:800;padding:3px 10px;border-radius:8px;font-size:12px;letter-spacing:2px}
+#deadMsg{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;background:radial-gradient(ellipse at center,#00000055,#5a0000aa)}
+#deadMsg b{font-size:46px;color:#ff4a4a;text-shadow:0 2px 12px #000}
+#deadMsg span{color:#fff;font-size:16px}
+#weapons div{padding:5px 9px;font-size:13px}

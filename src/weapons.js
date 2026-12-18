@@ -3,19 +3,23 @@ import * as CANNON from 'cannon-es';
 import { GROUP, ALL } from './physics.js';
 import { sfx } from './audio.js';
 
+// bleed: نزيف بيستمر (صحة في الثانية)، cut: يقدر يقطع طرف، mag: الخزنة، reload: وقت التعمير
 export const WEAPONS = [
-  { id: 'hands', kind: 'melee', dmg: 7, imp: 18, rate: 0.45, auto: false, range: 1.9, kick: 0 },
-  { id: 'pistol', kind: 'gun', dmg: 34, imp: 14, rate: 0.2, auto: false, pellets: 1, spread: 0.004, range: 150, kick: 0.06 },
-  { id: 'rifle', kind: 'gun', dmg: 18, imp: 9, rate: 0.085, auto: true, pellets: 1, spread: 0.012, range: 150, kick: 0.03 },
-  { id: 'shotgun', kind: 'gun', dmg: 13, imp: 8, rate: 0.85, auto: false, pellets: 9, spread: 0.065, range: 60, kick: 0.14 },
-  { id: 'hammer', kind: 'melee', dmg: 45, imp: 55, rate: 0.55, auto: false, range: 2.4, kick: 0 },
-  { id: 'grenade', kind: 'throw', dmg: 120, imp: 9, rate: 0.9, auto: false, radius: 6, fuse: 1.8, kick: 0 },
+  { id: 'hands', kind: 'melee', dmg: 7, imp: 18, rate: 0.45, range: 1.9 },
+  { id: 'knife', kind: 'melee', dmg: 20, imp: 5, rate: 0.32, range: 1.7, bleed: 2.5 },
+  { id: 'machete', kind: 'melee', dmg: 32, imp: 18, rate: 0.6, range: 2.1, bleed: 1.5, cut: true },
+  { id: 'hammer', kind: 'melee', dmg: 45, imp: 55, rate: 0.55, range: 2.4 },
+  { id: 'pistol', kind: 'gun', dmg: 34, imp: 14, rate: 0.2, auto: false, pellets: 1, spread: 0.004, range: 150, kick: 0.06, mag: 12, reload: 1.1, bleed: 0.8 },
+  { id: 'rifle', kind: 'gun', dmg: 18, imp: 9, rate: 0.085, auto: true, pellets: 1, spread: 0.012, range: 150, kick: 0.03, mag: 30, reload: 1.7, bleed: 0.6 },
+  { id: 'shotgun', kind: 'gun', dmg: 13, imp: 8, rate: 0.85, auto: false, pellets: 9, spread: 0.065, range: 60, kick: 0.14, mag: 6, reload: 2.2, bleed: 0.3 },
+  { id: 'grenade', kind: 'throw', dmg: 120, imp: 9, rate: 0.9, radius: 6, fuse: 1.8 },
+  { id: 'bandage', kind: 'tool', rate: 0.8, range: 2.4 },
 ];
 
 const MASK = ALL & ~GROUP.PLAYER;
 const GRENADE = WEAPONS.find((w) => w.id === 'grenade');
 // السلاح اللي بيخلّي الناس ترفع إيديها
-export const isArmed = (w) => w.id !== 'hands';
+export const isArmed = (w) => w.id !== 'hands' && w.id !== 'bandage';
 
 // نموذج السلاح اللي في إيد اللاعب
 function buildViewModels() {
@@ -73,6 +77,29 @@ function buildViewModels() {
   g.userData.muzzle = new THREE.Vector3(0, 0, 0);
   models.grenade = g;
 
+  const blade = new THREE.MeshStandardMaterial({ color: 0xc9d1de, roughness: 0.25, metalness: 0.6 });
+  g = new THREE.Group();
+  g.add(box(0.03, 0.035, 0.12, grip, 0, 0, 0.02));
+  g.add(box(0.012, 0.03, 0.16, blade, 0, 0.005, -0.12));
+  g.add(box(0.05, 0.012, 0.012, acc, 0, 0, -0.04));
+  g.userData.muzzle = new THREE.Vector3(0, 0, -0.2);
+  models.knife = g;
+
+  g = new THREE.Group();
+  g.add(box(0.035, 0.04, 0.14, wood, 0, 0, 0.04));
+  g.add(box(0.012, 0.07, 0.44, blade, 0, 0.012, -0.26));
+  g.add(box(0.014, 0.02, 0.44, acc, 0, 0.05, -0.26));
+  g.userData.muzzle = new THREE.Vector3(0, 0, -0.4);
+  models.machete = g;
+
+  g = new THREE.Group();
+  const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.07, 18), new THREE.MeshStandardMaterial({ color: 0xf2efe6, roughness: 0.9 }));
+  roll.rotation.z = Math.PI / 2;
+  g.add(roll);
+  g.add(box(0.074, 0.012, 0.03, new THREE.MeshStandardMaterial({ color: 0xe0457b, roughness: 0.7 }), 0, 0.036, 0));
+  g.userData.muzzle = new THREE.Vector3(0, 0, -0.05);
+  models.bandage = g;
+
   g = new THREE.Group();
   const skin = new THREE.MeshStandardMaterial({ color: 0xd8b49a, roughness: 0.7 });
   const sleeve = new THREE.MeshStandardMaterial({ color: 0x2a3552, roughness: 0.8 });
@@ -104,6 +131,9 @@ export class Arsenal {
     this.cool = 0;
     this.timeScale = 1;
     this.anim = 0; // للارتداد والضربة
+    this.ammo = {};
+    for (const w of WEAPONS) if (w.mag) this.ammo[w.id] = w.mag;
+    this.reloadT = 0;
     this.ray = new CANNON.RaycastResult();
 
     this.holder = new THREE.Group();
@@ -136,10 +166,25 @@ export class Arsenal {
   }
 
   select(i) {
+    this.reloadT = 0;
     this.current = (i + WEAPONS.length) % WEAPONS.length;
     for (const [id, m] of Object.entries(this.models)) m.visible = id === this.weapon.id;
     this.cool = Math.max(this.cool, 0.15);
     this.onSelect?.(this.current);
+    this.onAmmo?.();
+  }
+
+  // تعمير الخزنة
+  startReload() {
+    const w = this.weapon;
+    if (!w.mag || this.reloadT > 0 || this.ammo[w.id] >= w.mag) return;
+    this.reloadT = w.reload;
+    sfx.reload();
+    this.onAmmo?.();
+  }
+
+  get reloading() {
+    return this.reloadT > 0;
   }
 
   cast(from, dir, range) {
@@ -165,8 +210,18 @@ export class Arsenal {
   fire() {
     const w = this.weapon;
     const { eye, fwd } = this.aimRay();
+    if (w.mag) {
+      if (this.ammo[w.id] <= 0) { sfx.empty(); this.cool = 0.25; this.startReload(); return; }
+      this.ammo[w.id]--;
+      this.onAmmo?.();
+    }
     this.cool = w.rate;
     this.anim = 1;
+
+    if (w.kind === 'tool') {
+      this.useBandage(eye, fwd);
+      return;
+    }
 
     if (w.kind === 'throw') {
       this.throwGrenade(eye, fwd);
@@ -195,8 +250,9 @@ export class Arsenal {
       const hit = this.cast(eye, d, w.range);
       const end = hit ? new THREE.Vector3(hit.hitPointWorld.x, hit.hitPointWorld.y, hit.hitPointWorld.z) : eye.clone().addScaledVector(d, w.range);
       this.effects.tracer(muzzle, end);
-      if (hit) this.applyHit(hit, d, w.dmg, w.imp, w.pellets > 1);
+      if (hit) this.applyHit(hit, d, w.dmg, w.imp, w.pellets > 1, w);
     }
+    if (w.mag && this.ammo[w.id] <= 0) setTimeout(() => this.startReload(), 250);
     // ارتداد بسيط للكاميرا
     this.recoil = w.kick;
   }
@@ -232,6 +288,7 @@ export class Arsenal {
     this.boomLight.intensity = 60;
     this.effects.explosion(new THREE.Vector3(c.x, c.y, c.z));
     this.onShot?.(c, 14);
+    this.onBlast?.(c, w.radius);
 
     // دفعة على كل حاجة قريبة، والضرر مرة واحدة لكل مانيكان على حسب أقرب جزء
     const nearest = new Map();
@@ -265,19 +322,30 @@ export class Arsenal {
     const { eye, fwd } = this.aimRay();
     const hit = this.cast(eye, fwd, w.range);
     if (hit) {
-      this.applyHit(hit, fwd, w.dmg, w.imp, false);
-      if (hit.body.rag) sfx.hitHard(); else sfx.hitWorld();
+      this.applyHit(hit, fwd, w.dmg, w.imp, false, w);
+      if (hit.body.rag) (w.bleed ? sfx.slash() : sfx.hitHard()); else sfx.hitWorld();
     }
   }
 
-  applyHit(hit, dir, dmg, imp, quiet) {
+  // الضمادة: على مانيكان بتوقف نزيفه وتعالجه، وعلى مفيش حاجة بتعالجك إنت
+  useBandage(eye, fwd) {
+    const hit = this.cast(eye, fwd, WEAPONS.find((w) => w.id === 'bandage').range);
+    if (hit && hit.body.rag) {
+      if (hit.body.rag.bandage()) { sfx.bandage(); this.onHeal?.('rag', hit.body.rag); }
+    } else {
+      sfx.bandage();
+      this.onHeal?.('self');
+    }
+  }
+
+  applyHit(hit, dir, dmg, imp, quiet, w = null) {
     const body = hit.body;
     const point = hit.hitPointWorld.clone();
     const n = hit.hitNormalWorld;
     const impulse = new CANNON.Vec3(dir.x * imp, dir.y * imp, dir.z * imp);
     const pt3 = new THREE.Vector3(point.x, point.y, point.z);
     if (body.rag) {
-      const res = body.rag.hit(body, dmg, impulse, point, this.effects.bloodLevel);
+      const res = body.rag.hit(body, dmg, impulse, point, this.effects.bloodLevel, { bleed: w?.bleed || 0, cut: !!w?.cut });
       this.effects.blood(pt3, new THREE.Vector3(n.x, n.y, n.z), quiet ? 0.4 : 1);
       if (!quiet) sfx.hitBody();
       this.onHit?.(res);
@@ -371,11 +439,16 @@ export class Arsenal {
       this.hand.position.set(tx, ty, tz);
     }
 
-    // إطلاق النار
+    // إطلاق النار والتعمير
     this.cool -= dt;
     const w = this.weapon;
+    if (input.wasPressed('KeyR') || input.wasPressed('Reload')) this.startReload();
+    if (this.reloadT > 0) {
+      this.reloadT -= dt;
+      if (this.reloadT <= 0) { this.reloadT = 0; this.ammo[w.id] = w.mag; sfx.reloadDone(); this.onAmmo?.(); }
+    }
     const trigger = w.auto ? input.firing : input.wasPressed('Fire');
-    if ((!this.held || this.vrGrab) && trigger && this.cool <= 0) this.fire();
+    if ((!this.held || this.vrGrab) && trigger && this.cool <= 0 && this.reloadT <= 0) this.fire();
 
     // القنابل
     for (let i = this.grenades.length - 1; i >= 0; i--) {
@@ -392,7 +465,7 @@ export class Arsenal {
     this.boomLight.intensity = Math.max(0, this.boomLight.intensity - dt * 200);
 
     // حركة السلاح
-    this.anim = Math.max(0, this.anim - dt * (w.kind === 'gun' ? 9 : 2.2));
+    this.anim = Math.max(0, this.anim - dt * (w.kind === 'gun' ? 9 : w.id === 'knife' ? 4 : 2.2));
     const m = this.models[w.id];
     if (w.kind === 'throw') {
       const s = Math.sin(this.anim * Math.PI);
@@ -407,6 +480,16 @@ export class Arsenal {
       const s = Math.sin(this.anim * Math.PI);
       m.rotation.set(-s * 1.4, 0, s * 0.3);
       m.position.set(-s * 0.1, s * 0.05, -s * 0.15);
+    } else if (w.kind === 'tool') {
+      const s = Math.sin(this.anim * Math.PI);
+      m.rotation.set(-s * 0.5, 0, 0);
+      m.position.set(0, s * 0.03, -s * 0.25);
+    } else if (this.reloadT > 0) {
+      // تعمير: السلاح بينزل ويلف وبعدين يرجع
+      const pr = 1 - this.reloadT / w.reload;
+      const s = Math.sin(pr * Math.PI);
+      m.rotation.set(-s * 0.9, s * 0.3, s * 0.5);
+      m.position.set(-s * 0.04, -s * 0.12, s * 0.04);
     } else {
       m.rotation.set(this.anim * 0.25, 0, 0);
       m.position.set(0, 0, this.anim * 0.05);

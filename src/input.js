@@ -307,7 +307,8 @@ export class Input {
     } else if (edge(0)) {
       this.onPadStart?.(); // A في القائمة = ابدأ
     }
-    if (edge(9) || edge(8)) this.onPadStart?.();
+    if (edge(8) && this.enabled) this.pressed.add('XRay');
+    if (edge(9)) this.onPadStart?.();
     P.prev = btn;
   }
 
