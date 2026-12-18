@@ -105,3 +105,4 @@ summary{cursor:pointer;color:var(--acc2);font-weight:700}
 #edgeR{right:0;background:linear-gradient(270deg,#ff7a1a33,transparent)}
 .edge.on{opacity:1}
 #nameIn{width:100%;box-sizing:border-box;margin-bottom:8px;padding:8px 10px;background:#0006;color:#fff;border:1px solid var(--line);border-radius:10px;font:inherit}
+#lockChip{position:absolute;top:14px;left:50%;transform:translateX(-50%);background:#ff7a1add;color:#111;font-weight:800;padding:5px 14px;border-radius:10px;font-size:14px;pointer-events:none}

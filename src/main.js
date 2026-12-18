@@ -447,6 +447,8 @@ document.getElementById('bLayout').addEventListener('click', () => {
 });
 // تغيير الخريطة بيعيد تحميل الصفحة (أبسط وأضمن من هدم العالم وبناؤه)
 bindSeg('sMap', 'map', () => location.reload());
+// وضع "حر" اتشال: كان بيمنع قفل الماوس خالص
+if (settings.look !== 'auto' && settings.look !== 'drag') { settings.look = 'auto'; save(); }
 bindSeg('sLook', 'look', () => { input.setLookMode(settings.look); showLockNote(); });
 input.setLookMode(settings.look);
 
@@ -577,8 +579,7 @@ addEventListener('keydown', (e) => { if (e.code === 'Escape' && playing && !inpu
 // ---------- الحلقة ----------
 let timeScale = 1;
 const slowTag = document.getElementById('slowTag');
-const edgeL = document.getElementById('edgeL');
-const edgeR = document.getElementById('edgeR');
+const lockChip = document.getElementById('lockChip');
 const standEl = document.getElementById('standCount');
 let last = performance.now();
 
@@ -619,9 +620,8 @@ function step(dt) {
     if (input.wasPressed('KeyG') || input.wasPressed('KindNext') || (input.wasPressed('Freeze') && !arsenal.held)) cycleSpawn(1);
     if (input.wasPressed('KindPrev')) cycleSpawn(-1);
     arsenal.timeScale = timeScale;
-    const ek = input.edgeTurn(dt);
-    edgeL.classList.toggle('on', ek < -0.02);
-    edgeR.classList.toggle('on', ek > 0.02);
+    lockChip.hidden = !(playing && !vr.active && input.device === 'mouse' && input.wantsLock && !input.locked);
+    if (!lockChip.hidden) lockChip.textContent = t('lockChip') + (input.lockError ? ` (${input.lockError})` : '');
     player.update(dt, input);
     if (!player.dead) arsenal.update(dt, input);
     updateVitals();

@@ -10,7 +10,7 @@ const DEAD = 0.18;
 const dz = (v) => (Math.abs(v) < DEAD ? 0 : (v - Math.sign(v) * DEAD) / (1 - DEAD));
 
 // طرق النظر بالماوس: auto = قفل الماوس (ولو اترفض يتحول لـ free)، free = بيتحرك من غير قفل، drag = بالضغط والسحب
-export const LOOK_MODES = ['auto', 'free', 'drag'];
+export const LOOK_MODES = ['auto', 'drag'];
 
 export class Input {
   constructor(canvas) {
@@ -126,8 +126,8 @@ export class Input {
           this.requestLock();
           return;
         }
-        // القفل اترفض قبل كده: بنجرب تاني مع الضغطة (من غير ما نمنع الضرب)، كل ثانيتين بالكتير
-        if (this.wantsLock && !this.locked && this.lockError && performance.now() - this.lockFailedAt > 2000) {
+        // القفل اترفض قبل كده: بنجرب تاني مع كل ضغطة (من غير ما نمنع الضرب)
+        if (this.wantsLock && !this.locked && this.lockError && performance.now() - this.lockFailedAt > 1100) {
           this.requestLock();
         }
         if (e.button === 0) { this.mouse.fire = true; this.pressed.add('Fire'); }
