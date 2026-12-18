@@ -15,6 +15,8 @@ h1 span{color:var(--acc)}
 .btn{flex:1;font:inherit;font-weight:700;font-size:17px;padding:12px;border-radius:10px;border:1px solid var(--line);background:#1c2540;color:var(--ink);cursor:pointer}
 .btn.go{background:var(--acc);border-color:var(--acc);color:#1a0d02}
 .btn:hover{filter:brightness(1.12)}
+.btn.vr{display:block;width:100%;margin:-6px 0 14px;background:var(--acc2);border-color:var(--acc2);color:#04201d}
+.vrnote{margin:-6px 0 14px;padding:8px 10px;border-radius:8px;background:#20c7b522;color:var(--ink);font-size:13px;line-height:1.6;direction:ltr;text-align:start;word-break:break-all}
 .set{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:10px 0}
 .set label{color:var(--mute);white-space:nowrap}
 .set label b{color:var(--ink)}

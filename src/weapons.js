@@ -80,6 +80,12 @@ export class Arsenal {
     this.world = world;
     this.scene = scene;
     this.camera = camera;
+    this.aim = camera; // في الـ VR بتبقى الإيد اليمين
+    this.grabFrom = null;
+    this.vrGrab = false;
+    this.handVel = new THREE.Vector3();
+    this._p = new THREE.Vector3();
+    this._d = new THREE.Vector3();
     this.effects = effects;
     this.onHit = onHit;
     this.current = 0;
@@ -136,10 +142,17 @@ export class Arsenal {
     return this.models[this.weapon.id].localToWorld(m);
   }
 
+  // مكان واتجاه التصويب: الكاميرا أو الإيد (الإيد بتبص ناحية -Z)
+  aimRay(obj = this.aim) {
+    const eye = obj.getWorldPosition(new THREE.Vector3());
+    const fwd = obj.getWorldDirection(new THREE.Vector3());
+    if (!obj.isCamera) fwd.negate();
+    return { eye, fwd };
+  }
+
   fire() {
     const w = this.weapon;
-    const eye = this.camera.position;
-    const fwd = this.camera.getWorldDirection(new THREE.Vector3());
+    const { eye, fwd } = this.aimRay();
     this.cool = w.rate;
     this.anim = 1;
 
@@ -159,7 +172,7 @@ export class Arsenal {
     sfx[w.id]();
     this.flash.intensity = 6;
     const muzzle = this.muzzleWorld();
-    const right = new THREE.Vector3().crossVectors(fwd, this.camera.up).normalize();
+    const right = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0)).normalize();
     const up = new THREE.Vector3().crossVectors(right, fwd).normalize();
     for (let i = 0; i < w.pellets; i++) {
       const d = fwd.clone()
@@ -236,8 +249,7 @@ export class Arsenal {
 
   meleeHit() {
     const w = WEAPONS[3];
-    const eye = this.camera.position;
-    const fwd = this.camera.getWorldDirection(new THREE.Vector3());
+    const { eye, fwd } = this.aimRay();
     const hit = this.cast(eye, fwd, w.range);
     if (hit) {
       this.applyHit(hit, fwd, w.dmg, w.imp, false);
@@ -266,16 +278,19 @@ export class Arsenal {
     }
   }
 
-  startGrab() {
-    const eye = this.camera.position;
-    const fwd = this.camera.getWorldDirection(new THREE.Vector3());
-    const hit = this.cast(eye, fwd, 7);
+  startGrab(from = this.aim, vr = false) {
+    if (this.held) return;
+    const { eye, fwd } = this.aimRay(from);
+    const hit = this.cast(eye, fwd, vr ? 9 : 7);
     if (!hit || hit.body.mass === 0) return;
     const body = hit.body;
     const p = hit.hitPointWorld;
     const local = body.quaternion.inverse().vmult(p.vsub(body.position));
     this.hand.position.copy(p);
-    this.holdDist = Math.max(1.2, hit.distance);
+    this.holdDist = vr ? hit.distance : Math.max(1.2, hit.distance);
+    this.grabFrom = from;
+    this.vrGrab = vr;
+    this.handVel.set(0, 0, 0);
     this.joint = new CANNON.PointToPointConstraint(body, local, this.hand, new CANNON.Vec3(), 1600);
     this.world.addConstraint(this.joint);
     this.held = body;
@@ -284,20 +299,31 @@ export class Arsenal {
     sfx.grab();
   }
 
+  // throwIt: true = رمي ناحية النظر، 'hand' = سيبان في الـ VR بسرعة الإيد
   release(throwIt) {
     if (!this.joint) return;
     this.world.removeConstraint(this.joint);
     const body = this.held;
     if (body.rag) body.rag.grabbed = false;
-    if (throwIt) {
-      const fwd = this.camera.getWorldDirection(new THREE.Vector3());
-      const targets = body.rag ? body.rag.bodies : [body];
+    const targets = body.rag ? body.rag.bodies : [body];
+    if (throwIt === 'hand') {
+      const v = this.handVel;
+      if (v.length() > 1.5) {
+        const k = Math.min(1.6, 22 / v.length() + 0.4);
+        for (const b of targets) b.velocity.set(v.x * k, v.y * k, v.z * k);
+        if (body.rag) body.rag.stun = Math.max(body.rag.stun, 2.5);
+        sfx.throw();
+      }
+    } else if (throwIt) {
+      const { fwd } = this.aimRay();
       for (const b of targets) {
         b.velocity.x += fwd.x * 14; b.velocity.y += fwd.y * 14 + 2; b.velocity.z += fwd.z * 14;
       }
       if (body.rag) body.rag.stun = Math.max(body.rag.stun, 2.5);
       sfx.throw();
     }
+    this.grabFrom = null;
+    this.vrGrab = false;
     this.joint = null;
     this.held = null;
   }
@@ -313,18 +339,20 @@ export class Arsenal {
     }
 
     // المسك والرمي
-    if (input.wasPressed('Grab') && !this.held) this.startGrab();
+    if (input.wasPressed('Grab') && !this.held) this.startGrab(this.aim, false);
     if (input.wasPressed('GrabUp') && this.held) this.release(false);
-    if (this.held && input.wasPressed('Fire')) {
+    if (this.held && !this.vrGrab && input.wasPressed('Fire')) {
       this.release(true);
       input.releaseGrabButton();
       this.cool = 0.3;
     }
     if (this.held) {
-      const eye = this.camera.position;
-      const fwd = this.camera.getWorldDirection(new THREE.Vector3());
+      const { eye, fwd } = this.aimRay(this.grabFrom || this.aim);
+      // في الـ VR الحاجة بتتسحب لحد إيدك
+      if (this.vrGrab) this.holdDist += (0.12 - this.holdDist) * Math.min(1, dt * 6);
       const tx = eye.x + fwd.x * this.holdDist, ty = eye.y + fwd.y * this.holdDist, tz = eye.z + fwd.z * this.holdDist;
       const inv = 1 / Math.max(dt, 1 / 120);
+      this.handVel.lerp(this._d.set((tx - this.hand.position.x) * inv, (ty - this.hand.position.y) * inv, (tz - this.hand.position.z) * inv), 0.5);
       this.hand.velocity.set((tx - this.hand.position.x) * inv, (ty - this.hand.position.y) * inv, (tz - this.hand.position.z) * inv);
       this.hand.position.set(tx, ty, tz);
     }
@@ -333,7 +361,7 @@ export class Arsenal {
     this.cool -= dt;
     const w = this.weapon;
     const trigger = w.auto ? input.firing : input.wasPressed('Fire');
-    if (!this.held && trigger && this.cool <= 0) this.fire();
+    if ((!this.held || this.vrGrab) && trigger && this.cool <= 0) this.fire();
 
     // القنابل
     for (let i = this.grenades.length - 1; i >= 0; i--) {

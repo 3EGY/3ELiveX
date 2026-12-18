@@ -6,13 +6,15 @@
   "scripts": {
     "dev": "vite --host",
     "build": "vite build",
-    "preview": "vite preview --host"
+    "preview": "vite preview --host",
+    "vr": "vite --host --mode vr"
   },
   "dependencies": {
     "cannon-es": "^0.20.0",
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@vitejs/plugin-basic-ssl": "^2.3.0",
     "vite": "^8.4.4"
   }
 }

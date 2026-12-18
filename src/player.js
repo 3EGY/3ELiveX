@@ -29,6 +29,8 @@ export class Player {
     world.addBody(this.body);
     this.ray = new CANNON.RaycastResult();
     this.grounded = false;
+    this.vrYaw = null;
+    this.rig = null;
     this.reset();
   }
 
@@ -40,10 +42,15 @@ export class Player {
   }
 
   update(dt, input) {
-    const s = 0.0022 * this.sens;
-    this.yaw -= input.look.x * s;
-    this.pitch -= input.look.y * s;
-    this.pitch = Math.max(-1.5, Math.min(1.5, this.pitch));
+    if (this.vrYaw !== null) {
+      // في الـ VR الراس هي اللي بتحدد الاتجاه
+      this.yaw = this.vrYaw;
+    } else {
+      const s = 0.0022 * this.sens;
+      this.yaw -= input.look.x * s;
+      this.pitch -= input.look.y * s;
+      this.pitch = Math.max(-1.5, Math.min(1.5, this.pitch));
+    }
 
     // الاتجاه المطلوب
     let f = 0, r = 0;
@@ -56,7 +63,7 @@ export class Player {
     r += input.moveX;
     const mag = Math.hypot(f, r);
     if (mag > 1) { f /= mag; r /= mag; }
-    const running = k.has('ShiftLeft') || k.has('ShiftRight') || input.run || Math.hypot(input.moveX, input.moveY) > 0.92;
+    const running = k.has('ShiftLeft') || k.has('ShiftRight') || input.run || input.vr.run || Math.hypot(input.moveX, input.moveY) > 0.92;
     const speed = running ? RUN : WALK;
 
     const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
@@ -87,6 +94,11 @@ export class Player {
   // بتتنادى بعد خطوة الفيزياء
   syncCamera() {
     const p = this.body.position;
+    if (this.vrYaw !== null && this.rig) {
+      // الـ VR: بنحرك الـ rig (الرجلين)، والنظارة بتحرك الكاميرا جواه
+      this.rig.position.set(p.x, p.y - R, p.z);
+      return;
+    }
     this.camera.position.set(p.x, p.y + EYE, p.z);
     this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
   }

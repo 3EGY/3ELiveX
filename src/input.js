@@ -21,6 +21,10 @@ export class Input {
     this.touchMode = matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches;
     this.lastTouch = 0;
     this.pad = { prev: [], fire: false, grab: false, stick: { x: 0, y: 0 } };
+    this.vr = { x: 0, y: 0, fire: false, run: false }; // بيملاها vr.js
+    // متصفح نظارة Quest من غير VR: مفيش كيبورد ولا ماوس، فنعرض أزرار الشاشة
+    this.isHeadset = /OculusBrowser|Quest|Pico|Wolvic/i.test(navigator.userAgent);
+    if (this.isHeadset) this.touchMode = true;
 
     this.setupKeyboard();
     this.setupMouse();
@@ -203,9 +207,9 @@ export class Input {
   }
 
   // القيم المجمعة اللي باقي اللعبة بتقراها
-  get moveX() { return Math.max(-1, Math.min(1, this.move.x + this.pad.stick.x)); }
-  get moveY() { return Math.max(-1, Math.min(1, this.move.y + this.pad.stick.y)); }
-  get firing() { return this.fire || this.pad.fire; }
+  get moveX() { return Math.max(-1, Math.min(1, this.move.x + this.pad.stick.x + this.vr.x)); }
+  get moveY() { return Math.max(-1, Math.min(1, this.move.y + this.pad.stick.y + this.vr.y)); }
+  get firing() { return this.fire || this.pad.fire || this.vr.fire; }
   get grabbing() { return this.grab || this.pad.grab; }
 
   releaseGrabButton() {

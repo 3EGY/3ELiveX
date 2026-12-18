@@ -1,3 +1,4 @@
+import { report, tick } from './diag.js';
 import * as THREE from 'three';
 import { createWorld } from './physics.js';
 import { buildArena, Props } from './world.js';
@@ -8,6 +9,7 @@ import { Arsenal, WEAPONS } from './weapons.js';
 import { Effects } from './effects.js';
 import { initAudio } from './audio.js';
 import { setLang, t, getLang } from './i18n.js';
+import { VR } from './vr.js';
 
 // ---------- الإعدادات ----------
 const KEY = '3elivex-settings';
@@ -31,7 +33,10 @@ scene.background = new THREE.Color(0x0d1220);
 scene.fog = new THREE.Fog(0x0d1220, 25, 60);
 
 const camera = new THREE.PerspectiveCamera(72, 1, 0.05, 200);
-scene.add(camera);
+// الـ rig: في الـ VR بيمثل مكان رجلين اللاعب، والنظارة بتحرك الكاميرا جواه
+const rig = new THREE.Group();
+rig.add(camera);
+scene.add(rig);
 
 scene.add(new THREE.HemisphereLight(0xbcd2ff, 0x2a2018, 1.1));
 const sun = new THREE.DirectionalLight(0xfff1dc, 2.4);
@@ -53,6 +58,7 @@ function applyQuality() {
   if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
 }
 function resize() {
+  if (renderer.xr.isPresenting) return;
   renderer.setSize(innerWidth, innerHeight, false);
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
@@ -66,6 +72,7 @@ const props = new Props(world, scene);
 const effects = new Effects(scene);
 const input = new Input(canvas);
 const player = new Player(world, camera);
+player.rig = rig;
 let rags = [];
 
 const hitmark = document.getElementById('hitmark');
@@ -97,8 +104,7 @@ function updateCount() {
 }
 // F: مانيكان جديد مكان ما بتبص (لو العدد كامل بيشيل أقدم واحد)
 function spawnAtAim() {
-  const eye = camera.position;
-  const fwd = camera.getWorldDirection(new THREE.Vector3());
+  const { eye, fwd } = arsenal.aimRay();
   const hit = arsenal.cast(eye, fwd, 25);
   let x, z;
   if (hit && hit.hitNormalWorld.y > 0.7) { x = hit.hitPointWorld.x; z = hit.hitPointWorld.z; }
@@ -164,7 +170,7 @@ arsenal.onSelect = renderWeaponBar;
 function renderKeys() {
   const ul = document.getElementById('keys');
   ul.innerHTML = '';
-  for (const [k, v] of t(input.touchMode ? 'keysTouch' : 'keys')) {
+  for (const [k, v] of t(input.isHeadset ? 'keysVR' : input.touchMode ? 'keysTouch' : 'keys')) {
     const li = document.createElement('li');
     li.innerHTML = `<b></b> — <span></span>`;
     li.querySelector('b').textContent = k;
@@ -242,6 +248,39 @@ function startPlay() {
   else document.documentElement.requestFullscreen?.().catch(() => {});
 }
 bPlay.addEventListener('click', startPlay);
+
+// ---------- VR ----------
+const vr = new VR({
+  renderer, rig, camera, input, arsenal,
+  onStart() {
+    initAudio();
+    if (!started) started = true;
+    playing = true;
+    input.enabled = true;
+    menu.hidden = true;
+    hud.hidden = true;
+    touchUI.hidden = true;
+    player.vrYaw = 0;
+    player.pitch = 0;
+    camera.position.set(0, 0, 0);
+    camera.rotation.set(0, 0, 0);
+  },
+  onEnd() {
+    player.vrYaw = null;
+    resize();
+    openMenu();
+  },
+});
+const bVR = document.getElementById('bVR');
+const vrNote = document.getElementById('vrNote');
+vr.onSupport = (ok) => { bVR.hidden = !ok; };
+if (input.isHeadset && !window.isSecureContext) {
+  vrNote.hidden = false;
+  vrNote.textContent = t('vrNeedsHttps').replace('{url}', 'https://' + location.host + location.pathname);
+}
+bVR.addEventListener('click', () => {
+  vr.enter().catch((e) => { report(e, 'vr'); vrNote.hidden = false; vrNote.textContent = t('vrFailed') + ' ' + (e.message || e); });
+});
 document.getElementById('bReset').addEventListener('click', () => { resetArena(); startPlay(); });
 input.onUnlock = () => { if (playing) openMenu(); };
 input.onMenu = openMenu;
@@ -261,8 +300,29 @@ let last = performance.now();
 function frame(now) {
   const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
   last = now;
+  try {
+    step(dt);
+  } catch (e) {
+    report(e, 'frame');
+  }
+  try {
+    renderer.render(scene, camera);
+  } catch (e) {
+    report(e, 'render');
+  }
+  input.endFrame();
+  tick({ input, player, playing });
+}
 
-  input.pollGamepad(dt);
+function step(dt) {
+
+  try { input.pollGamepad(dt); } catch (e) { report(e, 'gamepad'); }
+  if (vr.active) {
+    vr.update();
+    player.vrYaw = vr.headYaw();
+    const w = t('weapons')[arsenal.weapon.id];
+    vr.setPanel(`${w}  ·  ${rags.filter((r) => r.standing).length}/${rags.length}${timeScale < 1 ? '  ⏱' : ''}`);
+  }
   if (playing) {
     if (input.wasPressed('KeyQ')) {
       timeScale = timeScale === 1 ? 0.25 : 1;
@@ -277,7 +337,7 @@ function frame(now) {
   }
 
   const sdt = dt * (playing ? timeScale : 0.15);
-  world.step(1 / 90, sdt, 10);
+  world.step(1 / 90, sdt, vr.active ? 4 : 10);
   for (const r of rags) r.update(sdt, arena.size);
   props.sync();
   effects.update(sdt);
@@ -285,10 +345,6 @@ function frame(now) {
 
   if (hitTimer > 0 && (hitTimer -= dt) <= 0) hitmark.classList.remove('show');
   standEl.textContent = rags.filter((r) => r.standing).length;
-
-  renderer.render(scene, camera);
-  input.endFrame();
-  requestAnimationFrame(frame);
 }
 
 // ---------- البداية ----------
@@ -299,7 +355,8 @@ resize();
 resetArena();
 refreshTexts();
 openMenu();
-requestAnimationFrame(frame);
+// setAnimationLoop ضروري للـ VR؛ ولو حصل خطأ في فريم الحلقة بتكمّل
+renderer.setAnimationLoop(frame);
 
 // للتجربة من الكونسول
-window.__game = { world, get rags() { return rags; }, player, arsenal, settings, getLang, input };
+window.__game = { world, get rags() { return rags; }, player, arsenal, settings, getLang, input, vr };
