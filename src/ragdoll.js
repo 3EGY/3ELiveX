@@ -55,6 +55,9 @@ const tmpV3 = new CANNON.Vec3();
 const tmpV4 = new CANNON.Vec3();
 
 const SKIN = 0xd8d2c8;
+// شكل مختلف لكل مانيكان (ثابت حسب رقمه علشان يطلع نفس الشكل عند كل اللاعبين)
+const SKINS = [0xd8d2c8, 0xc9a27e, 0x8d6748, 0x5e4636, 0xb9bec8, 0xe6c3a5];
+const PANTS = [0x2d3445, 0x4a3b2c, 0x2f4a3a, 0x1e2230, 0x5b5f6b, 0x6b2f2f];
 const ACCENTS = [0xff7a1a, 0x20c7b5, 0x6c8cff, 0xffc93c, 0xe0457b, 0x7bd66c, 0xb07cff, 0x48b9ff, 0xff9d7a, 0xa0a8c0];
 const BRUISE = new THREE.Color(0x7a1010);
 
@@ -124,6 +127,8 @@ export class Ragdoll {
     const origin = new CANNON.Vec3(x, 0, z);
     const toWorld = (p) => origin.vadd(q.vmult(new CANNON.Vec3(...p)));
     const accent = ACCENTS[index % ACCENTS.length];
+    const skin = SKINS[(index * 5 + 2) % SKINS.length];
+    const pants = PANTS[(index * 7 + 3) % PANTS.length];
 
     for (const [name, type, size, center, mass, dmgMul] of PARTS) {
       const shape = type === 'sphere'
@@ -146,7 +151,7 @@ export class Ragdoll {
       body.dmgMul = dmgMul;
       world.addBody(body);
 
-      const color = name === 'chest' ? accent : SKIN;
+      const color = name === 'chest' ? accent : name === 'pelvis' || name.includes('Leg') ? pants : skin;
       const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.55 });
       const mesh = new THREE.Mesh(geometryFor(type, size), mat);
       mesh.castShadow = true;

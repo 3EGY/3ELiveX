@@ -255,6 +255,8 @@ export class Input {
     btn('tSwap', () => this.pressed.add('Swap'));
     btn('tSlow', () => this.pressed.add('KeyQ'));
     btn('tSpawn', () => this.pressed.add('Spawn'));
+    btn('tKind', () => this.pressed.add('KindNext'));
+    btn('tFreeze', () => this.pressed.add('Freeze'));
     btn('tMenu', () => this.onMenu?.());
   }
 
@@ -303,6 +305,9 @@ export class Input {
       if (edge(3) || edge(5)) this.pressed.add('Swap');
       if (edge(4)) this.pressed.add('SwapBack');
       if (edge(12)) this.pressed.add('Spawn');
+      if (edge(13)) this.pressed.add('Freeze');
+      if (edge(14)) this.pressed.add('KindPrev');
+      if (edge(15)) this.pressed.add('KindNext');
       this.run = b(10);
     } else if (edge(0)) {
       this.onPadStart?.(); // A في القائمة = ابدأ

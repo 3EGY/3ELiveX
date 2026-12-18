@@ -238,6 +238,9 @@ export class Props {
   spawn(city = false) {
     this.clear();
     this.version = (this.version || 0) + 1;
+    // برميلين متفجرين في كل خريطة
+    if (city) { this.addCyl([-4, 0.75, -20], true); this.addCyl([21, 0.75, 4], true); }
+    else { this.addCyl([9, 0.6, 6], true); this.addCyl([-10, 0.6, -6], true); }
     this.puppets = false;
     if (city) { this.spawnCity(); return; }
     const spots = [[-3, -4], [-3.9, -4.3], [-3.4, -3.6, 1], [4, -3], [12, 0], [12, 1.1], [-12, -2], [6, 10], [-6, 10]];
@@ -266,7 +269,8 @@ export class Props {
   }
 
   applyNet(dt, buf, off) {
-    const k = 1 - Math.exp(-dt * 18);
+    const k = this.fresh ? 1 : 1 - Math.exp(-dt * 18);
+    this.fresh = false;
     const q = this._q || (this._q = new CANNON.Quaternion());
     for (const it of this.items) {
       const b = it.body;
@@ -312,10 +316,11 @@ export class Props {
     }
     g.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; } });
     this.scene.add(g);
-    this.items.push({ body, mesh: g });
+    this.items.push({ body, mesh: g, desc: ['car', color] });
+    this.version = (this.version || 0) + 1;
   }
 
-  add(s, pos, matIdx) {
+  add(s, pos, matIdx, spawned = false) {
     const body = new CANNON.Body({ mass: s * s * s * 30, material: MAT.def, collisionFilterGroup: GROUP.PROP, collisionFilterMask: ALL });
     body.addShape(new CANNON.Box(new CANNON.Vec3(s / 2, s / 2, s / 2)));
     body.position.set(...pos);
@@ -326,22 +331,64 @@ export class Props {
     mesh.scale.setScalar(s);
     mesh.castShadow = mesh.receiveShadow = true;
     this.scene.add(mesh);
-    this.items.push({ body, mesh });
+    this.items.push({ body, mesh, desc: ['box', s, matIdx], spawned });
+    this.version = (this.version || 0) + 1;
   }
 
-  addCyl(pos) {
+  // برميل عادي، أو برميل متفجر (أحمر بشريط أصفر) بيولّع لو اتضرب كفاية
+  addCyl(pos, explosive = false, spawned = false) {
     const body = new CANNON.Body({ mass: 25, material: MAT.def, collisionFilterGroup: GROUP.PROP, collisionFilterMask: ALL });
     body.addShape(new CANNON.Cylinder(0.4, 0.4, 1.2, 14));
     body.position.set(...pos);
+    if (explosive) body.explosive = { hp: 25 };
     this.world.addBody(body);
     const mesh = new THREE.Mesh(
       new THREE.CylinderGeometry(0.4, 0.4, 1.2, 20),
-      new THREE.MeshStandardMaterial({ color: 0xff7a1a, roughness: 0.5, metalness: 0.2 }),
+      new THREE.MeshStandardMaterial({ color: explosive ? 0xc4221b : 0xff7a1a, roughness: 0.5, metalness: 0.2 }),
     );
+    if (explosive) {
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.405, 0.405, 0.16, 20), new THREE.MeshStandardMaterial({ color: 0xffd21f, roughness: 0.5 }));
+      band.position.y = 0.25;
+      const band2 = band.clone();
+      band2.position.y = -0.25;
+      mesh.add(band, band2);
+    }
     mesh.castShadow = mesh.receiveShadow = true;
     this.scene.add(mesh);
-    this.items.push({ body, mesh, cyl: true });
+    this.items.push({ body, mesh, cyl: true, desc: ['cyl', explosive ? 1 : 0], spawned });
+    this.version = (this.version || 0) + 1;
   }
+
+  remove(it) {
+    const i = this.items.indexOf(it);
+    if (i < 0) return;
+    this.items.splice(i, 1);
+    this.world.removeBody(it.body);
+    this.scene.remove(it.mesh);
+    this.version = (this.version || 0) + 1;
+  }
+
+  // حاجة جديدة من قائمة الإضافة (لو كترت أوي بيشيل أقدم واحدة)
+  spawnKind(kind, x, y, z) {
+    const spawned = this.items.filter((i) => i.spawned);
+    if (spawned.length >= 40) this.remove(spawned[0]);
+    if (kind === 'crate') this.add(0.8, [x, y + 0.45, z], Math.random() < 0.3 ? 1 : 0, true);
+    else if (kind === 'barrel') this.addCyl([x, y + 0.65, z], false, true);
+    else if (kind === 'xbarrel') this.addCyl([x, y + 0.65, z], true, true);
+  }
+
+  // عند الضيف: نفس الحاجات اللي عند المضيف بالظبط
+  fromDesc(list) {
+    this.clear();
+    for (const d of list) {
+      if (d[0] === 'box') this.add(d[1], [0, -50, 0], d[2]);
+      else if (d[0] === 'cyl') this.addCyl([0, -50, 0], !!d[1]);
+      else if (d[0] === 'car') this.addCar([0, -50, 0], 0, d[1]);
+    }
+    this.puppetize();
+    this.fresh = true;
+  }
+
 
   clear() {
     for (const it of this.items) {

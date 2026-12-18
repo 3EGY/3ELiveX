@@ -3,6 +3,12 @@ let ctx = null;
 let noise = null;
 let master = null;
 
+let volume = 0.5;
+export function setVolume(v) {
+  volume = v;
+  if (master) master.gain.value = v;
+}
+
 export function initAudio() {
   if (ctx) {
     if (ctx.state === 'suspended') ctx.resume();
@@ -12,7 +18,7 @@ export function initAudio() {
   if (!AC) return;
   ctx = new AC();
   master = ctx.createGain();
-  master.gain.value = 0.5;
+  master.gain.value = volume;
   master.connect(ctx.destination);
   const len = ctx.sampleRate;
   noise = ctx.createBuffer(1, len, ctx.sampleRate);
@@ -82,6 +88,7 @@ export const sfx = {
       o.start(t + at); o.stop(t + at + 0.3);
     }
   },
+  freeze() { thump(900, 0.12, 0.25); burst({ dur: 0.25, freq: 5000, type: 'highpass', gain: 0.2, rate: 1.5 }); },
   shield() { thump(600, 0.15, 0.3); burst({ dur: 0.15, freq: 3000, type: 'bandpass', q: 6, gain: 0.25 }); },
   punch() { thump(90, 0.15, 1); burst({ dur: 0.08, freq: 900, gain: 0.5 }); },
   fall() { thump(55, 0.35, 1.1); burst({ dur: 0.2, freq: 400, gain: 0.5 }); },

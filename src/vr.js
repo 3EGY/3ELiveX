@@ -147,6 +147,7 @@ export class VR {
         if (b(0)) input.vr.fire = true;
         if (edge(0)) input.pressed.add('Fire');
         if (edge(4)) input.pressed.add('Swap');
+        if (edge(3)) input.pressed.add('Freeze');
         if (edge(5)) input.pressed.add('KeyQ');
         // لف بخطوات
         if (Math.abs(ax) > 0.7 && this.turnArmed) {

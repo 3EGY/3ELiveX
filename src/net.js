@@ -192,7 +192,15 @@ export class Net {
       case 'fire': this.remoteFire(rp, m); break;
       case 'grab': this.remoteGrab(rp, m); break;
       case 'rel': this.releaseRemote(rp, m.th, m.fwd); break;
-      case 'spawn': this.g.spawnAt(vec(m.eye), vec(m.fwd)); break;
+      case 'spawn': this.g.spawnAt(vec(m.eye), vec(m.fwd), m.k); break;
+      case 'frz': {
+        const g = rp.grab;
+        if (!g) break;
+        const body = g.body, local = g.joint.pivotA.clone(), at = g.hand.position.clone();
+        this.releaseRemote(rp, false);
+        this.as(rp, () => this.g.arsenal.pinFrom(body, local, at));
+        break;
+      }
       case 'reset': this.g.resetArena(); break;
     }
   }
@@ -230,7 +238,7 @@ export class Net {
     if (rp.grab || rp.dead) return;
     const a = this.g.arsenal;
     const hit = a.cast(vec(m.eye), vec(m.fwd), m.vr ? 9 : 7);
-    if (!hit || hit.body.mass === 0) return;
+    if (!hit || !a.grabbable(hit.body)) return;
     const body = hit.body;
     const p = hit.hitPointWorld;
     const local = body.quaternion.inverse().vmult(p.vsub(body.position));
@@ -344,7 +352,12 @@ export class Net {
       ts: this.g.timeScale(), ev: this.events,
     };
     this.events = [];
-    this.broadcast(msg);
+    const pv = this.g.props.version;
+    for (const rp of this.remotes.values()) {
+      // وصف الحاجات بيتبعت بس لما تتغير
+      if (rp.pv !== pv) { rp.pv = pv; this.send(rp, { ...msg, pd: props.map((i) => i.desc) }); }
+      else this.send(rp, msg);
+    }
   }
 
   // ---------- الضيف ----------
@@ -417,12 +430,8 @@ export class Net {
     this.g.rags = list;
 
     const props = this.g.props;
-    if (m.pv !== this.pv || m.np !== props.items.length) {
-      props.spawn(this.g.settings.map === 'city');
-      props.puppetize();
-      this.pv = m.pv;
-    }
-    this.propBuf = buf;
+    if (m.pd) { props.fromDesc(m.pd); this.pv = m.pv; }
+    this.propBuf = m.np === props.items.length ? buf : null;
     this.propOff = o;
 
     const alive = new Set();

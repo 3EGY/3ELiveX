@@ -19,6 +19,7 @@ export const WEAPONS = [
 const MASK = ALL & ~GROUP.PLAYER;
 const v3 = (v) => [+v.x.toFixed(3), +v.y.toFixed(3), +v.z.toFixed(3)];
 const GRENADE = WEAPONS.find((w) => w.id === 'grenade');
+const BARREL = { dmg: 110, imp: 10, radius: 5.5 };
 // السلاح اللي بيخلّي الناس ترفع إيديها
 export const isArmed = (w) => w.id !== 'hands' && w.id !== 'bandage';
 
@@ -154,6 +155,8 @@ export class Arsenal {
     this.holdDist = 2;
 
     this.grenades = [];
+    this.fuses = []; // براميل هتنفجر كمان شوية
+    this.pins = []; // حاجات متثبتة في الهوا
     this.grenadeGeo = new THREE.SphereGeometry(0.075, 14, 10);
     this.grenadeMat = new THREE.MeshStandardMaterial({ color: 0x3d4a2a, roughness: 0.6, emissive: 0xff3300, emissiveIntensity: 0 });
     this.boomLight = new THREE.PointLight(0xffa040, 0, 14, 1.5);
@@ -303,14 +306,95 @@ export class Arsenal {
   clearGrenades() {
     for (const g of this.grenades) { this.world.removeBody(g.body); this.scene.remove(g.mesh); }
     this.grenades.length = 0;
+    this.fuses.length = 0;
+    this.clearPins();
+  }
+
+  // ---------- التثبيت ----------
+  // حاجة ماسكها تتثبت مكانها: الصناديق والبراميل بتتجمد، والمانيكان بيتعلّق من المكان اللي ماسكه منه
+  pinFrom(body, local, world) {
+    if (body.rag) {
+      const anchor = new CANNON.Body({ mass: 0, type: CANNON.Body.STATIC, collisionFilterGroup: 0, collisionFilterMask: 0 });
+      anchor.position.set(world.x, world.y, world.z);
+      this.world.addBody(anchor);
+      const c = new CANNON.PointToPointConstraint(body, local, anchor, new CANNON.Vec3(), 2000);
+      this.world.addConstraint(c);
+      body.pin = { anchor, c };
+      this.pins.push(body);
+    } else {
+      body.frozen = { mass: body.mass };
+      body.type = CANNON.Body.STATIC;
+      body.mass = 0;
+      body.updateMassProperties();
+      body.velocity.set(0, 0, 0);
+      body.angularVelocity.set(0, 0, 0);
+      this.pins.push(body);
+    }
+    sfx.freeze();
+  }
+
+  unpin(body) {
+    if (body.pin) {
+      this.world.removeConstraint(body.pin.c);
+      this.world.removeBody(body.pin.anchor);
+      body.pin = null;
+    }
+    if (body.frozen) {
+      body.type = CANNON.Body.DYNAMIC;
+      body.mass = body.frozen.mass;
+      body.updateMassProperties();
+      body.frozen = null;
+      body.wakeUp();
+    }
+    const i = this.pins.indexOf(body);
+    if (i >= 0) this.pins.splice(i, 1);
+  }
+
+  clearPins() {
+    for (const b of [...this.pins]) this.unpin(b);
+  }
+
+  unpinRag(rag) {
+    for (const b of [...this.pins]) if (b.rag === rag) this.unpin(b);
+  }
+
+  // قبل المسك: لو الحاجة متثبتة بتتفك
+  grabbable(body) {
+    if (body.frozen || body.pin) this.unpin(body);
+    return body.mass > 0;
+  }
+
+  freeze() {
+    if (!this.joint) return;
+    if (this.joint === 'remote') {
+      this.remote.act({ t: 'frz' });
+      sfx.freeze();
+      this.grabFrom = null; this.vrGrab = false; this.joint = null; this.held = null;
+      return;
+    }
+    const body = this.held;
+    const local = this.joint.pivotA.clone();
+    const at = this.hand.position.clone();
+    this.release(false);
+    this.pinFrom(body, local, at);
   }
 
   explode(g) {
-    const w = GRENADE;
-    const c = g.body.position;
     this.world.removeBody(g.body);
     this.scene.remove(g.mesh);
     g.mesh.material.dispose();
+    this.explodeAt(g.body.position.clone(), GRENADE);
+  }
+
+  // برميل متفجر: بيتشال من الحاجات وبينفجر مكانه
+  detonate(body) {
+    const it = this.props?.items.find((i) => i.body === body);
+    if (!it) return;
+    this.props.remove(it);
+    this.explodeAt(body.position.clone(), BARREL);
+  }
+
+  explodeAt(c, w = GRENADE) {
     sfx.boom();
     this.boomLight.position.set(c.x, c.y + 0.3, c.z);
     this.boomLight.intensity = 60;
@@ -321,11 +405,13 @@ export class Arsenal {
     // دفعة على كل حاجة قريبة، والضرر مرة واحدة لكل مانيكان على حسب أقرب جزء
     const nearest = new Map();
     for (const b of this.world.bodies) {
-      if (b.mass === 0 || b === g.body || b.isGrenade) continue;
+      if (b.mass === 0 || b.isGrenade) continue;
       const d = b.position.vsub(c);
       const dist = d.length();
       if (dist > w.radius) continue;
       const f = 1 - dist / w.radius;
+      // البراميل المتفجرة القريبة بتولّع ورا بعض
+      if (b.explosive && !b.explosive.lit) { b.explosive.lit = true; this.fuses.push({ body: b, t: 0.12 + Math.random() * 0.25 }); }
       d.normalize();
       d.y += 0.4;
       // سرعة مش دفعة ثابتة: كل الأجزاء بتطير مع بعض ومفيش حاجة بتخترق الحيطان
@@ -380,6 +466,10 @@ export class Arsenal {
         body.wakeUp();
         body.applyImpulse(impulse.scale(2.2), point.vsub(body.position));
       }
+      if (body.explosive && !body.explosive.lit) {
+        body.explosive.hp -= dmg;
+        if (body.explosive.hp <= 0) { body.explosive.lit = true; this.fuses.push({ body, t: 0.05 }); }
+      }
       this.effects.sparks(pt3, new THREE.Vector3(n.x, n.y, n.z));
       if (!quiet) sfx.hitWorld();
     }
@@ -389,7 +479,9 @@ export class Arsenal {
     if (this.held) return;
     const { eye, fwd } = this.aimRay(from);
     const hit = this.cast(eye, fwd, vr ? 9 : 7);
-    if (!hit || (hit.body.mass === 0 && !hit.body.puppet)) return;
+    if (!hit) return;
+    if (!this.remote && !this.grabbable(hit.body)) return;
+    if (this.remote && hit.body.mass === 0 && !hit.body.puppet) return;
     const body = hit.body;
     if (this.remote) {
       // المسك بيحصل عند المضيف؛ هنا بنفتكر بس إننا ماسكين
@@ -487,12 +579,20 @@ export class Arsenal {
     this.cool -= dt;
     const w = this.weapon;
     if (input.wasPressed('KeyR') || input.wasPressed('Reload')) this.startReload();
+    if (this.held && (input.wasPressed('KeyE') || input.wasPressed('Freeze'))) { this.freeze(); input.releaseGrabButton(); }
     if (this.reloadT > 0) {
       this.reloadT -= dt;
       if (this.reloadT <= 0) { this.reloadT = 0; this.ammo[w.id] = w.mag; sfx.reloadDone(); this.onAmmo?.(); }
     }
     const trigger = w.auto ? input.firing : input.wasPressed('Fire');
     if ((!this.held || this.vrGrab) && trigger && this.cool <= 0 && this.reloadT <= 0) this.fire();
+
+    // البراميل اللي ولّعت
+    for (let i = this.fuses.length - 1; i >= 0; i--) {
+      const f = this.fuses[i];
+      f.t -= dt * this.timeScale;
+      if (f.t <= 0) { this.fuses.splice(i, 1); this.detonate(f.body); }
+    }
 
     // القنابل
     for (let i = this.grenades.length - 1; i >= 0; i--) {

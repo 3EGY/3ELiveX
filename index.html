@@ -21,6 +21,7 @@
   <div id="shield" hidden data-i18n="shieldOn"></div>
   <div id="xrayTag" hidden>X-RAY</div>
   <div id="roomTag" hidden></div>
+  <div id="spawnTag"></div>
   <div id="deadMsg" hidden><b data-i18n="dead"></b><span data-i18n="deadSub"></span></div>
   <div id="stats"><span data-i18n="standing"></span> <b id="standCount">0</b> / <b id="totalCount">0</b></div>
   <div id="slowTag" hidden data-i18n="slowmo"></div>
@@ -37,6 +38,8 @@
   <button class="tb small" id="tSwap" data-i18n="swap"></button>
   <button class="tb small" id="tSlow" data-i18n="slow"></button>
   <button class="tb small" id="tSpawn">＋</button>
+  <button class="tb small" id="tKind">⇄</button>
+  <button class="tb small" id="tFreeze">❄</button>
   <button class="tb small" id="tMenu">☰</button>
 </div>
 
@@ -102,6 +105,10 @@
     <div class="set">
       <label><span data-i18n="sens"></span> <b id="sensVal"></b></label>
       <input type="range" id="sSens" min="0.2" max="3" step="0.1">
+    </div>
+    <div class="set">
+      <label data-i18n="volume"></label>
+      <input type="range" id="sVol" min="0" max="1" step="0.05">
     </div>
 
     <button id="bLayout" class="btn small2" data-i18n="editLayout"></button>

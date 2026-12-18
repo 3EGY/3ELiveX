@@ -1,6 +1,6 @@
 // تعديل أماكن أزرار اللمس: تسحب أي زرار لمكان مريح ليك، والأماكن بتتحفظ.
 const KEY = '3elivex-touch-layout';
-const IDS = ['stick', 'tFire', 'tGrab', 'tJump', 'tSwap', 'tSlow', 'tSpawn', 'tMenu'];
+const IDS = ['stick', 'tFire', 'tGrab', 'tJump', 'tSwap', 'tSlow', 'tSpawn', 'tKind', 'tFreeze', 'tMenu'];
 
 export function applyLayout() {
   const saved = JSON.parse(localStorage.getItem(KEY) || '{}');

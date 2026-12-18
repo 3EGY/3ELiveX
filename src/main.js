@@ -7,7 +7,7 @@ import { Player } from './player.js';
 import { Input } from './input.js';
 import { Arsenal, WEAPONS, isArmed } from './weapons.js';
 import { Effects } from './effects.js';
-import { initAudio, sfx } from './audio.js';
+import { initAudio, sfx, setVolume } from './audio.js';
 import { setLang, t, getLang } from './i18n.js';
 import { VR } from './vr.js';
 import { applyLayout, editLayout } from './touchlayout.js';
@@ -16,7 +16,7 @@ import { Net } from './net.js';
 // ---------- الإعدادات ----------
 const KEY = '3elivex-settings';
 const settings = Object.assign(
-  { lang: 'ar', blood: 'low', quality: 'high', count: 5, sens: 1, look: 'auto', map: 'arena' },
+  { lang: 'ar', blood: 'low', quality: 'high', count: 5, sens: 1, look: 'auto', map: 'arena', vol: 0.5 },
   JSON.parse(localStorage.getItem(KEY) || '{}'),
 );
 const save = () => localStorage.setItem(KEY, JSON.stringify(settings));
@@ -102,25 +102,40 @@ function freeIndex() {
   for (let i = 0; i < MAX_RAGS; i++) if (!rags.some((r) => r.index === i)) return i;
   return -1;
 }
+arsenal.props = props;
 function updateCount() {
   document.getElementById('totalCount').textContent = rags.length;
 }
 // F: مانيكان جديد مكان ما بتبص (لو العدد كامل بيشيل أقدم واحد)
+// قائمة الإضافة: G (أو أسهم الدراع يمين/شمال) بتغيّر النوع، وF بتضيف
+const SPAWN_KINDS = ['mannequin', 'crate', 'barrel', 'xbarrel'];
+let spawnKind = 0;
+const spawnTag = document.getElementById('spawnTag');
+function renderSpawnTag() {
+  spawnTag.textContent = '＋ ' + t('spawnKinds')[SPAWN_KINDS[spawnKind]];
+}
+function cycleSpawn(d = 1) {
+  spawnKind = (spawnKind + d + SPAWN_KINDS.length) % SPAWN_KINDS.length;
+  renderSpawnTag();
+  spawnTag.classList.remove('pop'); void spawnTag.offsetWidth; spawnTag.classList.add('pop');
+}
 function spawnAtAim() {
   const { eye, fwd } = arsenal.aimRay();
-  if (net.role === 'client') { net.act({ t: 'spawn', eye: eye.toArray(), fwd: fwd.toArray() }); return; }
-  spawnAt(eye, fwd);
+  const k = SPAWN_KINDS[spawnKind];
+  if (net.role === 'client') { net.act({ t: 'spawn', eye: eye.toArray(), fwd: fwd.toArray(), k }); return; }
+  spawnAt(eye, fwd, k);
 }
-function spawnAt(eye, fwd) {
+function spawnAt(eye, fwd, kind = 'mannequin') {
   const hit = arsenal.cast(eye, fwd, 25);
-  let x, z;
-  if (hit && hit.hitNormalWorld.y > 0.7) { x = hit.hitPointWorld.x; z = hit.hitPointWorld.z; }
+  let x, z, y = 0;
+  if (hit && hit.hitNormalWorld.y > 0.7) { x = hit.hitPointWorld.x; z = hit.hitPointWorld.z; y = hit.hitPointWorld.y; }
   else { x = eye.x + fwd.x * 4; z = eye.z + fwd.z * 4; }
   const lim = arena.size - 1;
   x = Math.max(-lim, Math.min(lim, x));
   z = Math.max(-lim, Math.min(lim, z));
+  if (kind && kind !== 'mannequin') { props.spawnKind(kind, x, y, z); return; }
   let idx = freeIndex();
-  if (idx < 0) { const old = rags.shift(); old.dispose(); idx = old.index; }
+  if (idx < 0) { const old = rags.shift(); arsenal.unpinRag(old); old.dispose(); idx = old.index; }
   const nr = new Ragdoll(world, scene, x, z, Math.atan2(eye.x - x, eye.z - z), idx);
   if (xrayOn) nr.setXray(true);
   rags.push(nr);
@@ -316,6 +331,7 @@ function renderKeys() {
 }
 
 function refreshTexts() {
+  renderSpawnTag();
   setLang(settings.lang);
   bPlay.textContent = t(started ? 'resume' : 'play');
   applyDeviceUI();
@@ -390,6 +406,14 @@ sCount.addEventListener('input', () => {
   settings.count = +sCount.value;
   document.getElementById('countVal').textContent = settings.count;
   countChanged = true;
+  save();
+});
+const sVol = document.getElementById('sVol');
+sVol.value = settings.vol;
+setVolume(settings.vol);
+sVol.addEventListener('input', () => {
+  settings.vol = +sVol.value;
+  setVolume(settings.vol);
   save();
 });
 sSens.addEventListener('input', () => {
@@ -507,6 +531,8 @@ function step(dt) {
     if (input.wasPressed('KeyT')) resetArena();
     if (input.wasPressed('KeyX') || input.wasPressed('XRay')) setXray(!xrayOn);
     if (input.wasPressed('KeyF') || input.wasPressed('Spawn')) spawnAtAim();
+    if (input.wasPressed('KeyG') || input.wasPressed('KindNext') || (input.wasPressed('Freeze') && !arsenal.held)) cycleSpawn(1);
+    if (input.wasPressed('KindPrev')) cycleSpawn(-1);
     arsenal.timeScale = timeScale;
     player.update(dt, input);
     if (!player.dead) arsenal.update(dt, input);
@@ -573,8 +599,8 @@ const net = new Net({
     for (const r of rags) r.dispose();
     rags = [];
     effects.clear();
-    props.spawn(!!arena.city);
-    props.puppetize();
+    props.clear();
+    net.pv = -1;
     arsenal.remote = net;
     clientReset();
     timeScale = 1;
@@ -621,7 +647,7 @@ function renderNet() {
     mpStatus.hidden = false;
   } else mpStatus.hidden = true;
   roomTag.hidden = !on;
-  if (on) roomTag.textContent = `${t('room')} ${net.code} · ${t('mpPlayers').replace('{n}', net.role === 'host' ? net.guests + 1 : net.playerCount || 1)}`;
+  if (on) roomTag.textContent = `${t('room')} \u2066${net.code}\u2069 · ${t('mpPlayers').replace('{n}', net.role === 'host' ? net.guests + 1 : net.playerCount || 1)}`;
 }
 setInterval(() => { if (net.active) renderNet(); }, 1000);
 bHost.addEventListener('click', async () => {
