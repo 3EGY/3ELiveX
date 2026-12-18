@@ -86,3 +86,11 @@ summary{cursor:pointer;color:var(--acc2);font-weight:700}
 #layoutBar{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:41;display:flex;gap:8px;align-items:center;background:var(--panel);border:1px solid var(--line);padding:8px 10px;border-radius:12px;max-width:94vw}
 #layoutBar span{font-size:13px;color:var(--mute)}
 #layoutBar .btn{flex:none;padding:8px 14px;font-size:14px}
+
+.mp{margin-top:14px;padding:10px;border:1px solid var(--line);border-radius:12px}
+.mp label{display:block;font-size:13px;color:var(--mute);margin-bottom:8px}
+.mprow{display:flex;gap:8px}
+.mprow .btn{flex:1;padding:9px;font-size:14px}
+#roomIn{width:84px;flex:none;text-align:center;font:800 18px/1 monospace;letter-spacing:3px;text-transform:uppercase;background:#0006;color:#fff;border:1px solid var(--line);border-radius:10px}
+.mpnote{user-select:text;word-break:break-all;margin:8px 0 0}
+#roomTag{position:absolute;top:52px;right:16px;background:#0009;padding:4px 10px;border-radius:8px;font-size:12px;direction:ltr}

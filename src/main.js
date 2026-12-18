@@ -11,6 +11,7 @@ import { initAudio, sfx } from './audio.js';
 import { setLang, t, getLang } from './i18n.js';
 import { VR } from './vr.js';
 import { applyLayout, editLayout } from './touchlayout.js';
+import { Net } from './net.js';
 
 // ---------- الإعدادات ----------
 const KEY = '3elivex-settings';
@@ -107,6 +108,10 @@ function updateCount() {
 // F: مانيكان جديد مكان ما بتبص (لو العدد كامل بيشيل أقدم واحد)
 function spawnAtAim() {
   const { eye, fwd } = arsenal.aimRay();
+  if (net.role === 'client') { net.act({ t: 'spawn', eye: eye.toArray(), fwd: fwd.toArray() }); return; }
+  spawnAt(eye, fwd);
+}
+function spawnAt(eye, fwd) {
   const hit = arsenal.cast(eye, fwd, 25);
   let x, z;
   if (hit && hit.hitNormalWorld.y > 0.7) { x = hit.hitPointWorld.x; z = hit.hitPointWorld.z; }
@@ -125,36 +130,49 @@ function spawnAtAim() {
 // ---------- السلوك: مين متوجه عليه السلاح، والهجوم، والنداء ----------
 const hurtEl = document.getElementById('hurt');
 const aimTmp = new THREE.Vector3();
-function updateAim(armed) {
-  const { eye, fwd } = arsenal.aimRay();
+// targets: كل اللاعبين (اللي هنا والضيوف). كل مانيكان بيعرف مين موجّه عليه سلاح
+function updateAim(targets) {
   for (const r of rags) {
     r.aimed = false;
-    if (!armed || !r.alive) continue;
-    const c = r.parts.chest.body.position;
-    aimTmp.set(c.x - eye.x, c.y - eye.y, c.z - eye.z);
-    const d = aimTmp.length();
-    if (d > 30 || d < 0.3) continue;
-    // زاوية صغيرة حوالين الجسم (أوسع شوية لما يكون قريب)
-    const tol = Math.atan(0.6 / d) + 0.05;
-    if (aimTmp.dot(fwd) / d < Math.cos(tol)) continue;
-    // ومفيش حيطة أو حاجة في النص
-    const hit = arsenal.cast(eye, aimTmp.normalize(), d + 0.5);
-    if (hit && hit.body.rag === r) r.aimed = true;
+    r.aimer = null;
+    if (!r.alive) continue;
+    for (const tg of targets) {
+      if (!tg.armed) continue;
+      const eye = tg.eye, fwd = tg.fwd;
+      const c = r.parts.chest.body.position;
+      aimTmp.set(c.x - eye.x, c.y - eye.y, c.z - eye.z);
+      const d = aimTmp.length();
+      if (d > 30 || d < 0.3) continue;
+      // زاوية صغيرة حوالين الجسم (أوسع شوية لما يكون قريب)
+      const tol = Math.atan(0.6 / d) + 0.05;
+      if (aimTmp.dot(fwd) / d < Math.cos(tol)) continue;
+      // ومفيش حيطة أو حاجة في النص
+      const hit = arsenal.cast(eye, aimTmp.normalize(), d + 0.5);
+      if (hit && hit.body.rag === r) { r.aimed = true; r.aimer = tg; break; }
+    }
   }
+}
+// أقرب لاعب للمانيكان (أو اللي موجّه عليه سلاح)
+function pickTarget(r, targets, fallback) {
+  if (r.aimer) return r.aimer;
+  const p = r.parts.pelvis.body.position;
+  let best = null, bd = Infinity;
+  for (const tg of targets) {
+    if (!tg.alive) continue;
+    const d = Math.hypot(tg.ctx.x - p.x, tg.ctx.z - p.z);
+    if (d < bd) { bd = d; best = tg; }
+  }
+  return best || fallback;
 }
 const behaviorCtx = {
   player: { x: 0, z: 0, head: camera.position },
   armed: false,
   effects,
   onAttack(rag, type, dx, dz) {
+    const tg = behaviorCtx.target;
+    if (tg && tg.remote) { sfx.punch(); net.knock(tg.remote, type, dx, dz); return; }
     if (!playing) return;
-    if (!player.hurt(type === 'push' ? 18 : 10)) { sfx.shield(); return; }
-    player.knock(dx, dz, type);
-    sfx.punch();
-    if (type === 'push') setTimeout(() => sfx.fall(), 250);
-    hurtEl.classList.remove('on');
-    void hurtEl.offsetWidth;
-    hurtEl.classList.add('on');
+    knockMe(type, dx, dz);
   },
   onCall(rag) {
     sfx.shout();
@@ -166,6 +184,16 @@ const behaviorCtx = {
     }
   },
 };
+
+function knockMe(type, dx, dz) {
+  if (!player.hurt(type === 'push' ? 18 : 10)) { sfx.shield(); return; }
+  player.knock(dx, dz, type);
+  sfx.punch();
+  if (type === 'push') setTimeout(() => sfx.fall(), 250);
+  hurtEl.classList.remove('on');
+  void hurtEl.offsetWidth;
+  hurtEl.classList.add('on');
+}
 
 // رؤية الأشعة: العضم بيبان من ورا الحيطان، ولونه على حسب الصحة
 let xrayOn = false;
@@ -198,6 +226,10 @@ function updateAmmo() {
 arsenal.onAmmo = updateAmmo;
 arsenal.onHeal = (who) => { if (who === 'self') player.heal(30); };
 arsenal.onBlast = (c, radius) => {
+  if (net.role === 'host') net.blast(c, radius);
+  blastMe(c, radius);
+};
+function blastMe(c, radius) {
   const p = player.body.position;
   const d = Math.hypot(p.x - c.x, p.y + 0.8 - c.y, p.z - c.z);
   if (d < radius) {
@@ -208,12 +240,12 @@ arsenal.onBlast = (c, radius) => {
       hurtEl.classList.remove('on'); void hurtEl.offsetWidth; hurtEl.classList.add('on');
     }
   }
-};
+}
 player.onDeath = () => { arsenal.release(false); arsenal.holder.visible = false; sfx.voice('groan', 0.8); };
 player.onRespawn = () => { arsenal.holder.visible = true; arsenal.select(0); };
 
 world.addEventListener('preStep', () => {
-  for (const r of rags) r.applyBalance();
+  for (const r of rags) if (!r.puppet) r.applyBalance();
 });
 
 function spawnRagdolls() {
@@ -233,6 +265,8 @@ function spawnRagdolls() {
 }
 
 function resetArena() {
+  if (net.role === 'client') { net.act({ t: 'reset' }); return; }
+  if (net.role === 'host') net.broadcast({ t: 'reset' });
   arsenal.release(false);
   arsenal.clearGrenades();
   effects.clear();
@@ -466,7 +500,7 @@ function step(dt) {
     vr.setPanel(`${w}  ·  ${rags.filter((r) => r.standing).length}/${rags.length}${timeScale < 1 ? '  ⏱' : ''}`);
   }
   if (playing) {
-    if (input.wasPressed('KeyQ')) {
+    if (input.wasPressed('KeyQ') && net.role !== 'client') {
       timeScale = timeScale === 1 ? 0.25 : 1;
       slowTag.hidden = timeScale === 1;
     }
@@ -481,22 +515,131 @@ function step(dt) {
   }
 
   const armed = !player.dead && (playing && !vr.active ? isArmed(arsenal.weapon) && !arsenal.held : vr.active && isArmed(arsenal.weapon));
-  updateAim(armed);
-  behaviorCtx.armed = armed;
   behaviorCtx.player.x = player.body.position.x;
   behaviorCtx.player.z = player.body.position.z;
   behaviorCtx.player.head = camera.getWorldPosition(aimTmp.clone());
 
-  const sdt = dt * (playing ? timeScale : 0.15);
-  world.step(1 / 90, sdt, vr.active ? 4 : 10);
-  for (const r of rags) r.update(sdt, arena.size, behaviorCtx);
-  props.sync();
+  const sdt = dt * (playing || net.role === 'host' ? timeScale : 0.15);
+  if (net.role === 'client') {
+    // الضيف: الفيزيا بتاعته هو بس، والباقي جاي من المضيف
+    world.step(1 / 90, dt, vr.active ? 4 : 10);
+    net.clientUpdate(dt, armed);
+    props.sync();
+  } else {
+    const me = arsenal.aimRay();
+    const targets = [{ ctx: behaviorCtx.player, armed, eye: me.eye, fwd: me.fwd, alive: playing && !player.dead }];
+    if (net.role === 'host') for (const tg of net.targets()) { tg.alive = true; targets.push(tg); }
+    updateAim(targets);
+    if (net.role === 'host') net.hostUpdate(dt);
+    world.step(1 / 90, sdt, vr.active ? 4 : 10);
+    for (const r of rags) {
+      const tg = pickTarget(r, targets, targets[0]);
+      behaviorCtx.target = tg;
+      behaviorCtx.player = tg.ctx;
+      behaviorCtx.armed = tg.armed;
+      r.update(sdt, arena.size, behaviorCtx);
+    }
+    behaviorCtx.player = targets[0].ctx;
+    props.sync();
+  }
   effects.update(sdt);
   player.syncCamera();
 
   if (hitTimer > 0 && (hitTimer -= dt) <= 0) hitmark.classList.remove('show');
   standEl.textContent = rags.filter((r) => r.standing).length;
 }
+
+// ---------- اللعب الجماعي ----------
+const net = new Net({
+  scene, world, player, arsenal, effects, props, camera, settings,
+  get rags() { return rags; },
+  set rags(v) { rags = v; updateCount(); },
+  get playing() { return playing; },
+  timeScale: () => timeScale,
+  spawnAt,
+  resetArena,
+  onHit: (res) => arsenal.onHit(res),
+  knock: knockMe,
+  blast: blastMe,
+  makePuppet(index, x, z) {
+    const r = new Ragdoll(world, scene, x, z, 0, index);
+    r.puppetize();
+    if (xrayOn) r.setXray(true);
+    return r;
+  },
+  becomeClient() {
+    arsenal.release(false);
+    arsenal.clearGrenades();
+    for (const r of rags) r.dispose();
+    rags = [];
+    effects.clear();
+    props.spawn(!!arena.city);
+    props.puppetize();
+    arsenal.remote = net;
+    clientReset();
+    timeScale = 1;
+    slowTag.hidden = true;
+  },
+  clientReset,
+  onTimeScale(ts) { slowTag.hidden = ts >= 1; },
+  switchMap(map, code) {
+    settings.map = map;
+    save();
+    location.href = location.pathname + '?room=' + code;
+  },
+  onLost() { setTimeout(() => { location.href = location.pathname; }, 2500); },
+  onStatus: showNet,
+});
+function clientReset() {
+  effects.clear();
+  player.reset();
+  player.hp = 100;
+  player.dead = false;
+  arsenal.select(0);
+  for (const w of WEAPONS) if (w.mag) arsenal.ammo[w.id] = w.mag;
+}
+const mpStatus = document.getElementById('mpStatus');
+const roomTag = document.getElementById('roomTag');
+const roomIn = document.getElementById('roomIn');
+const bHost = document.getElementById('bHost');
+const bJoin = document.getElementById('bJoin');
+const bLeave = document.getElementById('bLeave');
+let netMsg = null;
+function showNet(key, vars = {}) {
+  netMsg = key ? [key, vars] : null;
+  renderNet();
+}
+function renderNet() {
+  const on = net.active;
+  bLeave.hidden = !on;
+  bHost.hidden = bJoin.hidden = roomIn.hidden = on;
+  if (netMsg) {
+    let s = t(netMsg[0]);
+    const vars = { ...netMsg[1], url: location.origin + location.pathname + '?room=' + (netMsg[1].code || net.code), n: (net.role === 'host' ? net.guests + 1 : net.playerCount || 1) };
+    for (const k in vars) s = s.replaceAll('{' + k + '}', vars[k]);
+    mpStatus.textContent = s;
+    mpStatus.hidden = false;
+  } else mpStatus.hidden = true;
+  roomTag.hidden = !on;
+  if (on) roomTag.textContent = `${t('room')} ${net.code} · ${t('mpPlayers').replace('{n}', net.role === 'host' ? net.guests + 1 : net.playerCount || 1)}`;
+}
+setInterval(() => { if (net.active) renderNet(); }, 1000);
+bHost.addEventListener('click', async () => {
+  showNet('mpOpening');
+  try { await net.host(); } catch (e) { showNet('mpFail', { err: e.type || e.message }); }
+});
+async function doJoin(code) {
+  try { await net.join(code); } catch (e) { net.leave(); showNet(e.type === 'bad-code' ? 'mpBadCode' : e.type === 'peer-unavailable' ? 'mpNoRoom' : 'mpFail', { err: e.type || e.message, code }); }
+}
+bJoin.addEventListener('click', () => doJoin(roomIn.value));
+roomIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') doJoin(roomIn.value); });
+bLeave.addEventListener('click', () => {
+  if (net.leave()) { location.href = location.pathname; return; }
+  arsenal.remote = null;
+  showNet(null);
+});
+const roomParam = new URLSearchParams(location.search).get('room');
+if (roomParam) { roomIn.value = roomParam; setTimeout(() => doJoin(roomParam), 300); }
 
 // ---------- البداية ----------
 effects.bloodLevel = settings.blood;
@@ -510,4 +653,4 @@ openMenu();
 renderer.setAnimationLoop(frame);
 
 // للتجربة من الكونسول
-window.__game = { world, get rags() { return rags; }, player, arsenal, settings, getLang, input, vr };
+window.__game = { world, get rags() { return rags; }, player, arsenal, settings, getLang, input, vr, net, props };

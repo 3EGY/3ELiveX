@@ -237,6 +237,8 @@ export class Props {
 
   spawn(city = false) {
     this.clear();
+    this.version = (this.version || 0) + 1;
+    this.puppets = false;
     if (city) { this.spawnCity(); return; }
     const spots = [[-3, -4], [-3.9, -4.3], [-3.4, -3.6, 1], [4, -3], [12, 0], [12, 1.1], [-12, -2], [6, 10], [-6, 10]];
     spots.forEach(([x, z, stack], i) => {
@@ -249,6 +251,34 @@ export class Props {
   }
 
   // عربيات وصناديق زبالة في الحي
+  // نسخ الضيف: بتتحرك على حسب المضيف
+  puppetize() {
+    for (const it of this.items) {
+      const b = it.body;
+      b.type = CANNON.Body.KINEMATIC;
+      b.mass = 0;
+      b.updateMassProperties();
+      b.velocity.set(0, 0, 0);
+      b.angularVelocity.set(0, 0, 0);
+      b.puppet = true;
+    }
+    this.puppets = true;
+  }
+
+  applyNet(dt, buf, off) {
+    const k = 1 - Math.exp(-dt * 18);
+    const q = this._q || (this._q = new CANNON.Quaternion());
+    for (const it of this.items) {
+      const b = it.body;
+      b.position.x += (buf[off] - b.position.x) * k;
+      b.position.y += (buf[off + 1] - b.position.y) * k;
+      b.position.z += (buf[off + 2] - b.position.z) * k;
+      q.set(buf[off + 3], buf[off + 4], buf[off + 5], buf[off + 6]);
+      b.quaternion.slerp(q, k, b.quaternion);
+      off += 7;
+    }
+  }
+
   spawnCity() {
     const cars = [[-2.5, -16, 0], [2.6, 15, Math.PI], [-16, 2.5, Math.PI / 2], [17, -2.6, -Math.PI / 2], [2.5, -26, 0]];
     const colors = [0xc0392b, 0x2e86c1, 0xf1c40f, 0x7f8c8d, 0x27ae60];

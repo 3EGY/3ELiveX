@@ -20,6 +20,7 @@
   <div id="ammo" hidden></div>
   <div id="shield" hidden data-i18n="shieldOn"></div>
   <div id="xrayTag" hidden>X-RAY</div>
+  <div id="roomTag" hidden></div>
   <div id="deadMsg" hidden><b data-i18n="dead"></b><span data-i18n="deadSub"></span></div>
   <div id="stats"><span data-i18n="standing"></span> <b id="standCount">0</b> / <b id="totalCount">0</b></div>
   <div id="slowTag" hidden data-i18n="slowmo"></div>
@@ -51,6 +52,17 @@
     </div>
     <button id="bVR" class="btn vr" hidden data-i18n="enterVR"></button>
     <p class="vrnote" id="vrNote" hidden></p>
+
+    <div class="mp">
+      <label data-i18n="mpTitle"></label>
+      <div class="mprow">
+        <button id="bHost" class="btn" data-i18n="mpHost"></button>
+        <input id="roomIn" maxlength="4" placeholder="ABCD" dir="ltr" autocomplete="off" spellcheck="false">
+        <button id="bJoin" class="btn" data-i18n="mpJoin"></button>
+        <button id="bLeave" class="btn" hidden data-i18n="mpLeave"></button>
+      </div>
+      <p class="vrnote mpnote" id="mpStatus" hidden></p>
+    </div>
 
     <div class="set">
       <label data-i18n="map"></label>

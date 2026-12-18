@@ -17,6 +17,7 @@ export const WEAPONS = [
 ];
 
 const MASK = ALL & ~GROUP.PLAYER;
+const v3 = (v) => [+v.x.toFixed(3), +v.y.toFixed(3), +v.z.toFixed(3)];
 const GRENADE = WEAPONS.find((w) => w.id === 'grenade');
 // السلاح اللي بيخلّي الناس ترفع إيديها
 export const isArmed = (w) => w.id !== 'hands' && w.id !== 'bandage';
@@ -219,21 +220,30 @@ export class Arsenal {
     this.anim = 1;
 
     if (w.kind === 'tool') {
+      if (this.remote) {
+        // في اللعب الجماعي: لو فيه مانيكان قدامك الضمادة بتتبعت للمضيف، غير كده بتعالجك
+        const hit = this.cast(eye, fwd, w.range);
+        sfx.bandage();
+        if (hit && hit.body.rag) this.remote.act({ t: 'fire', w: w.id, eye: v3(eye), fwd: v3(fwd) });
+        else this.onHeal?.('self');
+        return;
+      }
       this.useBandage(eye, fwd);
       return;
     }
 
     if (w.kind === 'throw') {
+      if (this.remote) { sfx.throw(); this.remote.act({ t: 'fire', w: w.id, eye: v3(eye), fwd: v3(fwd) }); return; }
       this.throwGrenade(eye, fwd);
       return;
     }
 
-    this.onShot?.(eye);
     if (w.kind === 'melee') {
-      this.swingW = w;
       sfx.swing();
+      if (this.remote) { this.remote.act({ t: 'fire', w: w.id, eye: v3(eye), fwd: v3(fwd) }); return; }
+      this.onShot?.(eye);
       // الضربة بتوصل بعد لحظة بسيطة
-      setTimeout(() => this.meleeHit(), 90);
+      setTimeout(() => this.meleeAs(w, eye, this.aimRay().fwd), 90);
       return;
     }
 
@@ -242,19 +252,37 @@ export class Arsenal {
     const muzzle = this.muzzleWorld();
     const right = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0)).normalize();
     const up = new THREE.Vector3().crossVectors(right, fwd).normalize();
+    const dirs = [];
     for (let i = 0; i < w.pellets; i++) {
-      const d = fwd.clone()
+      dirs.push(fwd.clone()
         .addScaledVector(right, (Math.random() - 0.5) * 2 * w.spread)
         .addScaledVector(up, (Math.random() - 0.5) * 2 * w.spread)
-        .normalize();
+        .normalize());
+    }
+    if (this.remote) {
+      // الخطوط بتترسم هنا فوراً، والإصابة نفسها بيحسبها المضيف
+      for (const d of dirs) {
+        const hit = this.cast(eye, d, w.range);
+        this.effects.tracer(muzzle, hit ? new THREE.Vector3(hit.hitPointWorld.x, hit.hitPointWorld.y, hit.hitPointWorld.z) : eye.clone().addScaledVector(d, w.range));
+      }
+      this.remote.act({ t: 'fire', w: w.id, eye: v3(eye), dirs: dirs.map(v3), mz: v3(muzzle) });
+    } else {
+      this.onShot?.(eye);
+      this.shootAs(w, eye, dirs, muzzle);
+    }
+    if (w.mag && this.ammo[w.id] <= 0) setTimeout(() => this.startReload(), 250);
+    // ارتداد بسيط للكاميرا
+    this.recoil = w.kick;
+  }
+
+  // الطلقات نفسها: من اللاعب هنا أو من لاعب تاني في اللعب الجماعي
+  shootAs(w, eye, dirs, muzzle) {
+    for (const d of dirs) {
       const hit = this.cast(eye, d, w.range);
       const end = hit ? new THREE.Vector3(hit.hitPointWorld.x, hit.hitPointWorld.y, hit.hitPointWorld.z) : eye.clone().addScaledVector(d, w.range);
       this.effects.tracer(muzzle, end);
       if (hit) this.applyHit(hit, d, w.dmg, w.imp, w.pellets > 1, w);
     }
-    if (w.mag && this.ammo[w.id] <= 0) setTimeout(() => this.startReload(), 250);
-    // ارتداد بسيط للكاميرا
-    this.recoil = w.kick;
   }
 
   throwGrenade(eye, fwd) {
@@ -317,9 +345,7 @@ export class Arsenal {
     }
   }
 
-  meleeHit() {
-    const w = this.swingW || this.weapon;
-    const { eye, fwd } = this.aimRay();
+  meleeAs(w, eye, fwd) {
     const hit = this.cast(eye, fwd, w.range);
     if (hit) {
       this.applyHit(hit, fwd, w.dmg, w.imp, false, w);
@@ -363,8 +389,19 @@ export class Arsenal {
     if (this.held) return;
     const { eye, fwd } = this.aimRay(from);
     const hit = this.cast(eye, fwd, vr ? 9 : 7);
-    if (!hit || hit.body.mass === 0) return;
+    if (!hit || (hit.body.mass === 0 && !hit.body.puppet)) return;
     const body = hit.body;
+    if (this.remote) {
+      // المسك بيحصل عند المضيف؛ هنا بنفتكر بس إننا ماسكين
+      this.holdDist = vr ? hit.distance : Math.max(1.2, hit.distance);
+      this.grabFrom = from;
+      this.vrGrab = vr;
+      this.held = body;
+      this.joint = 'remote';
+      this.remote.act({ t: 'grab', eye: v3(eye), fwd: v3(fwd), vr });
+      sfx.grab();
+      return;
+    }
     const p = hit.hitPointWorld;
     const local = body.quaternion.inverse().vmult(p.vsub(body.position));
     this.hand.position.copy(p);
@@ -383,6 +420,13 @@ export class Arsenal {
   // throwIt: true = رمي ناحية النظر، 'hand' = سيبان في الـ VR بسرعة الإيد
   release(throwIt) {
     if (!this.joint) return;
+    if (this.joint === 'remote') {
+      const { fwd } = this.aimRay();
+      if (throwIt) sfx.throw();
+      this.remote.act({ t: 'rel', th: throwIt === 'hand' ? 'hand' : !!throwIt, fwd: v3(fwd) });
+      this.grabFrom = null; this.vrGrab = false; this.joint = null; this.held = null;
+      return;
+    }
     this.world.removeConstraint(this.joint);
     const body = this.held;
     if (body.rag) body.rag.grabbed = false;
@@ -428,7 +472,7 @@ export class Arsenal {
       input.releaseGrabButton();
       this.cool = 0.3;
     }
-    if (this.held) {
+    if (this.held && this.joint !== 'remote') {
       const { eye, fwd } = this.aimRay(this.grabFrom || this.aim);
       // في الـ VR الحاجة بتتسحب لحد إيدك
       if (this.vrGrab) this.holdDist += (0.12 - this.holdDist) * Math.min(1, dt * 6);

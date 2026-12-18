@@ -196,6 +196,7 @@ export class Ragdoll {
   }
 
   get standing() {
+    if (this.puppet) return this.netStanding;
     return this.alive && this.balance > 0.6;
   }
 
@@ -512,6 +513,70 @@ export class Ragdoll {
     return true;
   }
 
+  colorBones() {
+    if (!this.xray) return;
+    const k = Math.max(0, Math.min(1, this.health / 100));
+    for (const n in this.parts) {
+      const p = this.parts[n];
+      p.bone.material.color.setRGB(1 - k * 0.6, 0.35 + k * 0.6, 0.4 + k * 0.4);
+      if (p.wound || p.severed) p.bone.material.color.setRGB(1, 0.2 + 0.2 * Math.sin(this.clock * 10), 0.2);
+    }
+  }
+
+  // ---------- اللعب الجماعي ----------
+  // نسخة عند الضيف: من غير فيزيا ولا مخ، بتتحرك على حسب اللي المضيف بيبعته
+  puppetize() {
+    this.puppet = true;
+    for (const c of this.constraints) this.world.removeConstraint(c);
+    for (const b of this.bodies) {
+      b.type = CANNON.Body.KINEMATIC;
+      b.mass = 0;
+      b.updateMassProperties();
+      b.velocity.set(0, 0, 0);
+      b.angularVelocity.set(0, 0, 0);
+      b.puppet = true;
+    }
+  }
+
+  // flags: 1 عايش، 2 واقف، والباقي جرح/قطع لكل جزء
+  netFlags() {
+    let f = (this.alive ? 1 : 0) | (this.standing ? 2 : 0);
+    let i = 0;
+    for (const n in this.parts) { if (this.parts[n].wound || this.parts[n].severed) f |= 4 << i; i++; }
+    return f;
+  }
+
+  applyNet(health, flags) {
+    this.health = health;
+    this.alive = !!(flags & 1);
+    this.netStanding = !!(flags & 2);
+    let i = 0;
+    for (const n in this.parts) { this.parts[n].wound = !!(flags & (4 << i)); i++; }
+  }
+
+  puppetUpdate(dt, buf, off) {
+    this.clock += dt;
+    const k = buf ? 1 - Math.exp(-dt * 18) : 0;
+    const q = this._q || (this._q = new CANNON.Quaternion());
+    for (const n in this.parts) {
+      const b = this.parts[n].body;
+      if (buf) {
+        if (this.fresh) { b.position.set(buf[off], buf[off + 1], buf[off + 2]); b.quaternion.set(buf[off + 3], buf[off + 4], buf[off + 5], buf[off + 6]); }
+        else {
+          b.position.x += (buf[off] - b.position.x) * k;
+          b.position.y += (buf[off + 1] - b.position.y) * k;
+          b.position.z += (buf[off + 2] - b.position.z) * k;
+          q.set(buf[off + 3], buf[off + 4], buf[off + 5], buf[off + 6]);
+          b.quaternion.slerp(q, k, b.quaternion);
+        }
+        off += 7;
+      }
+      syncMesh(this.parts[n].mesh, b);
+    }
+    this.fresh = false;
+    this.colorBones();
+  }
+
   setXray(on) {
     this.xray = on;
     for (const n in this.parts) {
@@ -560,14 +625,7 @@ export class Ragdoll {
         }
       }
     }
-    if (this.xray) {
-      const k = Math.max(0, Math.min(1, this.health / 100));
-      for (const n in this.parts) {
-        const p = this.parts[n];
-        p.bone.material.color.setRGB(1 - k * 0.6, 0.35 + k * 0.6, 0.4 + k * 0.4);
-        if (p.wound || p.severed) p.bone.material.color.setRGB(1, 0.2 + 0.2 * Math.sin(this.clock * 10), 0.2);
-      }
-    }
+    this.colorBones();
     if (this.alive) {
       if (this.grabbed) this.stun = Math.max(this.stun, 0.8);
       if (this.stun > 0) {
