@@ -109,8 +109,8 @@ export class Player {
     const k = input.keys;
     if (k.has('KeyW') || k.has('ArrowUp')) f += 1;
     if (k.has('KeyS') || k.has('ArrowDown')) f -= 1;
-    if (k.has('KeyD') || k.has('ArrowRight')) r += 1;
-    if (k.has('KeyA') || k.has('ArrowLeft')) r -= 1;
+    if (k.has('KeyD')) r += 1;
+    if (k.has('KeyA')) r -= 1;
     f -= input.moveY;
     r += input.moveX;
     const mag = Math.hypot(f, r);

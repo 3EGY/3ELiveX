@@ -621,7 +621,11 @@ function step(dt) {
     if (input.wasPressed('KindPrev')) cycleSpawn(-1);
     arsenal.timeScale = timeScale;
     lockChip.hidden = !(playing && !vr.active && input.device === 'mouse' && input.wantsLock && !input.locked);
-    if (!lockChip.hidden) lockChip.textContent = t('lockChip') + (input.lockError ? ` (${input.lockError})` : '');
+    if (!lockChip.hidden) {
+      const e = input.lockError;
+      lockChip.textContent = t('lockChip') + (e ? ` (${e})` : '') + (/NotAllowed|Security|denied|pointerlockerror/i.test(e) ? ' — ' + t('lockBlocked') : '');
+    }
+    input.keyTurn(dt);
     player.update(dt, input);
     if (!player.dead) arsenal.update(dt, input);
     updateVitals();

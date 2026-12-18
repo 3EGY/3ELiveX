@@ -108,7 +108,7 @@ export class Input {
     clearTimeout(this.lockTimer);
     this.lockTimer = setTimeout(() => {
       if (!this.locked && !this.lockError) fail({ name: 'timeout' });
-    }, 1000);
+    }, 4000);
   }
 
   setupPointer() {
@@ -211,6 +211,14 @@ export class Input {
   get freeLook() {
     return !this.locked && this.device === 'mouse' &&
       (this.lookMode === 'free' || (this.lookMode === 'auto' && (this.lockError || !this.canLock)));
+  }
+
+  // الأسهم يمين وشمال بتلف الكاميرا (شغالة دايماً، حتى لو الماوس مش مقفول)
+  keyTurn(dt) {
+    if (!this.enabled) return;
+    const k = this.keys;
+    const d = (k.has('ArrowRight') ? 1 : 0) - (k.has('ArrowLeft') ? 1 : 0);
+    if (d) this.look.x += d * 800 * dt;
   }
 
   edgeTurn(dt) {
