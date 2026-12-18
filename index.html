@@ -39,6 +39,8 @@
   <button class="tb small" id="tMenu">☰</button>
 </div>
 
+<div id="layoutBar" hidden><span data-i18n="layoutHint"></span><button id="lReset" class="btn" data-i18n="layoutReset"></button><button id="lDone" class="btn go" data-i18n="layoutDone"></button></div>
+
 <div id="menu">
   <div class="panel">
     <h1>3E<span>Live</span>X</h1>
@@ -50,6 +52,12 @@
     <button id="bVR" class="btn vr" hidden data-i18n="enterVR"></button>
     <p class="vrnote" id="vrNote" hidden></p>
 
+    <div class="set">
+      <label data-i18n="map"></label>
+      <div class="seg" id="sMap">
+        <button data-v="arena" data-i18n="mapArena"></button><button data-v="city" data-i18n="mapCity"></button>
+      </div>
+    </div>
     <div class="set">
       <label data-i18n="language"></label>
       <div class="seg" id="sLang">
@@ -84,6 +92,7 @@
       <input type="range" id="sSens" min="0.2" max="3" step="0.1">
     </div>
 
+    <button id="bLayout" class="btn small2" data-i18n="editLayout"></button>
     <details>
       <summary data-i18n="controls"></summary>
       <ul class="keys" id="keys"></ul>

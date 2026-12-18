@@ -1,7 +1,7 @@
 import { report, tick } from './diag.js';
 import * as THREE from 'three';
 import { createWorld } from './physics.js';
-import { buildArena, Props } from './world.js';
+import { buildArena, buildCity, Props } from './world.js';
 import { Ragdoll } from './ragdoll.js';
 import { Player } from './player.js';
 import { Input } from './input.js';
@@ -10,11 +10,12 @@ import { Effects } from './effects.js';
 import { initAudio, sfx } from './audio.js';
 import { setLang, t, getLang } from './i18n.js';
 import { VR } from './vr.js';
+import { applyLayout, editLayout } from './touchlayout.js';
 
 // ---------- الإعدادات ----------
 const KEY = '3elivex-settings';
 const settings = Object.assign(
-  { lang: 'ar', blood: 'low', quality: 'high', count: 5, sens: 1, look: 'auto' },
+  { lang: 'ar', blood: 'low', quality: 'high', count: 5, sens: 1, look: 'auto', map: 'arena' },
   JSON.parse(localStorage.getItem(KEY) || '{}'),
 );
 const save = () => localStorage.setItem(KEY, JSON.stringify(settings));
@@ -67,7 +68,8 @@ addEventListener('resize', resize);
 
 // ---------- العالم ----------
 const world = createWorld();
-const arena = buildArena(world, scene);
+const arena = settings.map === 'city' ? buildCity(world, scene) : buildArena(world, scene);
+if (arena.city) { scene.fog.near = 35; scene.fog.far = 90; scene.background.set(0x141a2c); }
 const props = new Props(world, scene);
 const effects = new Effects(scene);
 const input = new Input(canvas);
@@ -234,7 +236,7 @@ function resetArena() {
   arsenal.release(false);
   arsenal.clearGrenades();
   effects.clear();
-  props.spawn();
+  props.spawn(!!arena.city);
   spawnRagdolls();
   player.reset();
   player.hp = 100;
@@ -305,6 +307,13 @@ function bindSeg(id, key, after) {
 bindSeg('sLang', 'lang', refreshTexts);
 bindSeg('sBlood', 'blood', () => { effects.bloodLevel = settings.blood; });
 bindSeg('sQuality', 'quality', applyQuality);
+applyLayout();
+document.getElementById('bLayout').addEventListener('click', () => {
+  menu.hidden = true;
+  editLayout(() => { menu.hidden = false; touchUI.hidden = true; });
+});
+// تغيير الخريطة بيعيد تحميل الصفحة (أبسط وأضمن من هدم العالم وبناؤه)
+bindSeg('sMap', 'map', () => location.reload());
 bindSeg('sLook', 'look', () => { input.setLookMode(settings.look); showLockNote(); });
 input.setLookMode(settings.look);
 
@@ -316,6 +325,7 @@ function applyDeviceUI() {
   document.getElementById('padHint').hidden = d !== 'gamepad';
   const tag = document.getElementById('devTag');
   tag.textContent = d ? t('dev_' + d) : '';
+  tag.hidden = !d;
 }
 
 // رسالة لو المتصفح رفض قفل الماوس

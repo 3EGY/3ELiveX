@@ -92,6 +92,136 @@ export function buildArena(world, scene) {
   return { size: ARENA };
 }
 
+// ---------- خريطة الحي ----------
+const CITY = 30; // نص عرض الحي
+
+function windowsTexture(w, h, seed) {
+  const c = document.createElement('canvas');
+  c.width = 128; c.height = 128;
+  const g = c.getContext('2d');
+  const base = ['#3b4256', '#4a3f3a', '#33424a', '#45404f'][seed % 4];
+  g.fillStyle = base;
+  g.fillRect(0, 0, 128, 128);
+  for (let y = 0; y < 4; y++) {
+    for (let x = 0; x < 4; x++) {
+      const lit = Math.random() < 0.35;
+      g.fillStyle = lit ? (Math.random() < 0.5 ? '#ffd88a' : '#fff2c4') : '#1a2030';
+      g.fillRect(x * 32 + 8, y * 32 + 8, 16, 18);
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(Math.max(1, Math.round(w / 3)), Math.max(1, Math.round(h / 3)));
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+function asphaltTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const g = c.getContext('2d');
+  g.fillStyle = '#2a2d33';
+  g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 2500; i++) {
+    const v = 30 + Math.random() * 25;
+    g.fillStyle = `rgba(${v},${v},${v + 4},0.5)`;
+    g.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(CITY / 2, CITY / 2);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+export function buildCity(world, scene) {
+  const floor = new CANNON.Body({ mass: 0, material: MAT.def, collisionFilterGroup: GROUP.WORLD, collisionFilterMask: ALL });
+  floor.addShape(new CANNON.Plane());
+  floor.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
+  world.addBody(floor);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(CITY * 2 + 40, CITY * 2 + 40), new THREE.MeshStandardMaterial({ map: asphaltTexture(), roughness: 0.95 }));
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  scene.add(ground);
+
+  // خطوط الشارع: شارعين بيتقاطعوا في النص
+  const lineMat = new THREE.MeshBasicMaterial({ color: 0xe8e2c8 });
+  for (let i = -CITY + 2; i < CITY - 2; i += 4) {
+    if (Math.abs(i) < 6) continue;
+    for (const [x, z, w, d] of [[i, 0, 2, 0.15], [0, i, 0.15, 2]]) {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), lineMat);
+      m.rotation.x = -Math.PI / 2;
+      m.position.set(x, 0.01, z);
+      scene.add(m);
+    }
+  }
+  // خطوط المشاة عند التقاطع
+  for (let k = -4; k <= 4; k += 1) {
+    for (const [x, z, w, d] of [[k, 6.5, 0.5, 2], [k, -6.5, 0.5, 2], [6.5, k, 2, 0.5], [-6.5, k, 2, 0.5]]) {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), lineMat);
+      m.rotation.x = -Math.PI / 2;
+      m.position.set(x, 0.011, z);
+      scene.add(m);
+    }
+  }
+
+  // الأرصفة والعمارات في الأربع مربعات
+  const curb = 0x5a5f6b;
+  let seed = 0;
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const cx = sx * (CITY / 2 + 3), cz = sz * (CITY / 2 + 3);
+      const size = CITY - 12;
+      staticBox(world, scene, [size, 0.15, size], [cx, 0.075, cz], curb);
+      // عمارات على الحواف البعيدة، وفاضي ناحية الشارع
+      const blocks = [
+        [size * 0.45, 6 + Math.random() * 8, size * 0.35, cx + sx * size * 0.25, cz + sz * size * 0.3],
+        [size * 0.35, 5 + Math.random() * 10, size * 0.4, cx - sx * size * 0.2, cz + sz * size * 0.28],
+        [size * 0.3, 4 + Math.random() * 6, size * 0.3, cx + sx * size * 0.3, cz - sz * size * 0.05],
+      ];
+      for (const [w, h, d, x, z] of blocks) {
+        const body = new CANNON.Body({ mass: 0, material: MAT.def, collisionFilterGroup: GROUP.WORLD, collisionFilterMask: ALL });
+        body.addShape(new CANNON.Box(new CANNON.Vec3(w / 2, h / 2, d / 2)));
+        body.position.set(x, h / 2 + 0.15, z);
+        world.addBody(body);
+        const tex = windowsTexture(w, h, seed++);
+        const side = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.8, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.35 });
+        const roof = new THREE.MeshStandardMaterial({ color: 0x2a2f3d, roughness: 0.9 });
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), [side, side, roof, roof, side, side]);
+        mesh.position.set(x, h / 2 + 0.15, z);
+        mesh.castShadow = mesh.receiveShadow = true;
+        scene.add(mesh);
+      }
+    }
+  }
+
+  // أعمدة نور
+  const poleMat = new THREE.MeshStandardMaterial({ color: 0x30343e, roughness: 0.6, metalness: 0.4 });
+  const lampMat = new THREE.MeshBasicMaterial({ color: 0xffe6a8 });
+  for (const [x, z] of [[-6, -12], [6, -12], [-6, 12], [6, 12], [-12, -6], [12, -6], [-12, 6], [12, 6], [-6, -24], [6, 24], [-24, 6], [24, -6]]) {
+    const body = new CANNON.Body({ mass: 0, material: MAT.def, collisionFilterGroup: GROUP.WORLD, collisionFilterMask: ALL });
+    body.addShape(new CANNON.Box(new CANNON.Vec3(0.1, 2.5, 0.1)));
+    body.position.set(x, 2.5, z);
+    world.addBody(body);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 5, 10), poleMat);
+    pole.position.set(x, 2.5, z);
+    pole.castShadow = true;
+    scene.add(pole);
+    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 8), lampMat);
+    lamp.position.set(x, 5.05, z);
+    scene.add(lamp);
+  }
+
+  // حيطان مش ظاهرة على الحدود
+  for (const [w, d, x, z] of [[CITY * 2, 1, 0, -CITY - 0.5], [CITY * 2, 1, 0, CITY + 0.5], [1, CITY * 2, -CITY - 0.5, 0], [1, CITY * 2, CITY + 0.5, 0]]) {
+    const body = new CANNON.Body({ mass: 0, material: MAT.def, collisionFilterGroup: GROUP.WORLD, collisionFilterMask: ALL });
+    body.addShape(new CANNON.Box(new CANNON.Vec3(w / 2, 5, d / 2)));
+    body.position.set(x, 5, z);
+    world.addBody(body);
+  }
+  return { size: CITY - 1, city: true };
+}
+
 // صناديق متحركة تتزق وتترمي
 export class Props {
   constructor(world, scene) {
@@ -105,8 +235,9 @@ export class Props {
     ];
   }
 
-  spawn() {
+  spawn(city = false) {
     this.clear();
+    if (city) { this.spawnCity(); return; }
     const spots = [[-3, -4], [-3.9, -4.3], [-3.4, -3.6, 1], [4, -3], [12, 0], [12, 1.1], [-12, -2], [6, 10], [-6, 10]];
     spots.forEach(([x, z, stack], i) => {
       const s = i % 3 === 0 ? 0.9 : 0.7;
@@ -115,6 +246,43 @@ export class Props {
     // برميل
     this.addCyl([7, 0.6, -2]);
     this.addCyl([-7, 0.6, 5]);
+  }
+
+  // عربيات وصناديق زبالة في الحي
+  spawnCity() {
+    const cars = [[-2.5, -16, 0], [2.6, 15, Math.PI], [-16, 2.5, Math.PI / 2], [17, -2.6, -Math.PI / 2], [2.5, -26, 0]];
+    const colors = [0xc0392b, 0x2e86c1, 0xf1c40f, 0x7f8c8d, 0x27ae60];
+    cars.forEach(([x, z, yaw], i) => this.addCar([x, 0.75, z], yaw, colors[i % colors.length]));
+    for (const [x, z] of [[-8, -9], [8.5, 9], [-9, 8], [9, -8.5], [-7.5, 20], [20, 7.5]]) this.addCyl([x, 0.6, z]);
+    for (const [x, z, st] of [[-9, -10.5], [9.5, 10], [10, 10.8, 1], [-20, -8]]) this.add(0.8, [x, 0.4 + (st ? 0.8 : 0), z], st ? 1 : 0);
+  }
+
+  addCar(pos, yaw, color) {
+    const body = new CANNON.Body({ mass: 900, material: MAT.def, collisionFilterGroup: GROUP.PROP, collisionFilterMask: ALL, linearDamping: 0.3, angularDamping: 0.5 });
+    body.addShape(new CANNON.Box(new CANNON.Vec3(0.9, 0.4, 2)), new CANNON.Vec3(0, 0, 0));
+    body.addShape(new CANNON.Box(new CANNON.Vec3(0.8, 0.32, 1.05)), new CANNON.Vec3(0, 0.7, -0.2));
+    // الكاوتش
+    body.addShape(new CANNON.Box(new CANNON.Vec3(0.85, 0.18, 1.6)), new CANNON.Vec3(0, -0.56, 0));
+    body.position.set(...pos);
+    body.quaternion.setFromEuler(0, yaw, 0);
+    this.world.addBody(body);
+    const g = new THREE.Group();
+    const paint = new THREE.MeshStandardMaterial({ color, roughness: 0.35, metalness: 0.4 });
+    const glass = new THREE.MeshStandardMaterial({ color: 0x1b2433, roughness: 0.1, metalness: 0.6 });
+    const tire = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.9 });
+    const low = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.8, 4), paint);
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.64, 2.1), glass);
+    cab.position.set(0, 0.7, -0.2);
+    g.add(low, cab);
+    for (const [x, z] of [[-0.9, 1.3], [0.9, 1.3], [-0.9, -1.3], [0.9, -1.3]]) {
+      const w = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.25, 16), tire);
+      w.rotation.z = Math.PI / 2;
+      w.position.set(x, -0.38, z);
+      g.add(w);
+    }
+    g.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; } });
+    this.scene.add(g);
+    this.items.push({ body, mesh: g });
   }
 
   add(s, pos, matIdx) {

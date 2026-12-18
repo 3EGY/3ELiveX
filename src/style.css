@@ -79,3 +79,10 @@ summary{cursor:pointer;color:var(--acc2);font-weight:700}
 #deadMsg b{font-size:46px;color:#ff4a4a;text-shadow:0 2px 12px #000}
 #deadMsg span{color:#fff;font-size:16px}
 #weapons div{padding:5px 9px;font-size:13px}
+
+.btn.small2{display:block;width:100%;margin-top:12px;font-size:14px;padding:8px}
+#touch.editing{z-index:40;background:#0d122099}
+#touch.editing .tb,#touch.editing #stick{outline:2px dashed var(--acc);outline-offset:4px;cursor:move}
+#layoutBar{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:41;display:flex;gap:8px;align-items:center;background:var(--panel);border:1px solid var(--line);padding:8px 10px;border-radius:12px;max-width:94vw}
+#layoutBar span{font-size:13px;color:var(--mute)}
+#layoutBar .btn{flex:none;padding:8px 14px;font-size:14px}
