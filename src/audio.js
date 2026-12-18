@@ -63,6 +63,27 @@ export const sfx = {
   hitHard() { thump(70, 0.2, 0.9); burst({ dur: 0.1, freq: 500, gain: 0.6 }); },
   hitWorld() { burst({ dur: 0.06, freq: 5000, type: 'highpass', gain: 0.25 }); },
   grab() { thump(300, 0.06, 0.25); },
+  // صرخة نداء: نغمتين بتعلى زي "هيه!"
+  shout() {
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    for (const [f0, f1, at] of [[260, 420, 0], [300, 520, 0.28]]) {
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.setValueAtTime(f0, t + at);
+      o.frequency.exponentialRampToValueAtTime(f1, t + at + 0.22);
+      const flt = ctx.createBiquadFilter();
+      flt.type = 'bandpass'; flt.frequency.value = 900; flt.Q.value = 3;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t + at);
+      g.gain.exponentialRampToValueAtTime(0.5, t + at + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.001, t + at + 0.26);
+      o.connect(flt).connect(g).connect(master);
+      o.start(t + at); o.stop(t + at + 0.3);
+    }
+  },
+  punch() { thump(90, 0.15, 1); burst({ dur: 0.08, freq: 900, gain: 0.5 }); },
+  fall() { thump(55, 0.35, 1.1); burst({ dur: 0.2, freq: 400, gain: 0.5 }); },
   boom() { burst({ dur: 1.1, freq: 1400, gain: 1.2, rate: 0.5 }); thump(60, 0.8, 1.2); },
   throw() { burst({ dur: 0.2, freq: 700, type: 'bandpass', q: 1.5, gain: 0.4, rate: 0.7 }); },
 };

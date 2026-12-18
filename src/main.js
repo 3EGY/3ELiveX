@@ -5,9 +5,9 @@ import { buildArena, Props } from './world.js';
 import { Ragdoll } from './ragdoll.js';
 import { Player } from './player.js';
 import { Input } from './input.js';
-import { Arsenal, WEAPONS } from './weapons.js';
+import { Arsenal, WEAPONS, isArmed } from './weapons.js';
 import { Effects } from './effects.js';
-import { initAudio } from './audio.js';
+import { initAudio, sfx } from './audio.js';
 import { setLang, t, getLang } from './i18n.js';
 import { VR } from './vr.js';
 
@@ -118,6 +118,49 @@ function spawnAtAim() {
   updateCount();
 }
 
+// ---------- السلوك: مين متوجه عليه السلاح، والهجوم، والنداء ----------
+const hurtEl = document.getElementById('hurt');
+const aimTmp = new THREE.Vector3();
+function updateAim(armed) {
+  const { eye, fwd } = arsenal.aimRay();
+  for (const r of rags) {
+    r.aimed = false;
+    if (!armed || !r.alive) continue;
+    const c = r.parts.chest.body.position;
+    aimTmp.set(c.x - eye.x, c.y - eye.y, c.z - eye.z);
+    const d = aimTmp.length();
+    if (d > 30 || d < 0.3) continue;
+    // زاوية صغيرة حوالين الجسم (أوسع شوية لما يكون قريب)
+    const tol = Math.atan(0.6 / d) + 0.05;
+    if (aimTmp.dot(fwd) / d < Math.cos(tol)) continue;
+    // ومفيش حيطة أو حاجة في النص
+    const hit = arsenal.cast(eye, aimTmp.normalize(), d + 0.5);
+    if (hit && hit.body.rag === r) r.aimed = true;
+  }
+}
+const behaviorCtx = {
+  player: { x: 0, z: 0, head: camera.position },
+  armed: false,
+  onAttack(rag, type, dx, dz) {
+    if (!playing) return;
+    player.knock(dx, dz, type);
+    sfx.punch();
+    if (type === 'push') setTimeout(() => sfx.fall(), 250);
+    hurtEl.classList.remove('on');
+    void hurtEl.offsetWidth;
+    hurtEl.classList.add('on');
+  },
+  onCall(rag) {
+    sfx.shout();
+    const p = rag.parts.pelvis.body.position;
+    for (const o of rags) {
+      if (o === rag) continue;
+      const q = o.parts.pelvis.body.position;
+      if (Math.hypot(q.x - p.x, q.z - p.z) < 18) o.hearCall(rag, behaviorCtx);
+    }
+  },
+};
+
 world.addEventListener('preStep', () => {
   for (const r of rags) r.applyBalance();
 });
@@ -145,6 +188,7 @@ function resetArena() {
   props.spawn();
   spawnRagdolls();
   player.reset();
+  arsenal.select(0);
 }
 
 // ---------- الواجهة ----------
@@ -371,9 +415,16 @@ function step(dt) {
     if (arsenal.recoil) { player.pitch += arsenal.recoil; arsenal.recoil = 0; }
   }
 
+  const armed = playing && !vr.active ? isArmed(arsenal.weapon) && !arsenal.held : vr.active && isArmed(arsenal.weapon);
+  updateAim(armed);
+  behaviorCtx.armed = armed;
+  behaviorCtx.player.x = player.body.position.x;
+  behaviorCtx.player.z = player.body.position.z;
+  behaviorCtx.player.head = camera.getWorldPosition(aimTmp.clone());
+
   const sdt = dt * (playing ? timeScale : 0.15);
   world.step(1 / 90, sdt, vr.active ? 4 : 10);
-  for (const r of rags) r.update(sdt, arena.size);
+  for (const r of rags) r.update(sdt, arena.size, behaviorCtx);
   props.sync();
   effects.update(sdt);
   player.syncCamera();

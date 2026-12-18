@@ -31,10 +31,31 @@ export class Player {
     this.grounded = false;
     this.vrYaw = null;
     this.rig = null;
+    this.downT = 0; // وقت الوقوع على الأرض
+    this.down = 0; // 0 واقف، 1 على الأرض (للكاميرا)
+    this.shake = 0;
     this.reset();
   }
 
+  // ضربة من مانيكان: punch = لكمة، push = زقة توقعك على الأرض
+  knock(dx, dz, type) {
+    const v = this.body.velocity;
+    if (type === 'push') {
+      v.x += dx * 6; v.z += dz * 6; v.y += 2.5;
+      this.downT = 2.2;
+      this.shake = 0.5;
+    } else {
+      v.x += dx * 3; v.z += dz * 3;
+      this.shake = 0.35;
+      this.pitch += 0.12;
+      this.yaw += (Math.random() - 0.5) * 0.3;
+    }
+  }
+
   reset() {
+    this.downT = 0;
+    this.down = 0;
+    this.shake = 0;
     this.body.position.set(0, R + 0.05, 11);
     this.body.velocity.set(0, 0, 0);
     this.yaw = 0;
@@ -81,12 +102,22 @@ export class Player {
     );
     this.grounded = this.ray.hasHit;
 
-    const accel = this.grounded ? 14 : 3;
     const v = this.body.velocity;
-    const a = Math.min(1, accel * dt);
-    v.x += (tx - v.x) * a;
-    v.z += (tz - v.z) * a;
-    if (this.grounded && input.wasPressed('Space')) v.y = JUMP;
+    this.shake = Math.max(0, this.shake - dt);
+    if (this.downT > 0) {
+      // واقع على الأرض: مفيش تحكم، وبيتزحلق لحد ما يقف
+      this.downT -= dt;
+      this.down = Math.min(1, this.down + dt * 5);
+      const f = Math.max(0, 1 - dt * 4);
+      if (this.grounded) { v.x *= f; v.z *= f; }
+    } else {
+      this.down = Math.max(0, this.down - dt * 1.6);
+      const accel = this.grounded ? 14 : 3;
+      const a = Math.min(1, accel * dt) * (1 - this.down);
+      v.x += (tx - v.x) * a;
+      v.z += (tz - v.z) * a;
+      if (this.grounded && this.down < 0.05 && input.wasPressed('Space')) v.y = JUMP;
+    }
 
     if (p.y < -10) this.reset();
   }
@@ -99,8 +130,14 @@ export class Player {
       this.rig.position.set(p.x, p.y - R, p.z);
       return;
     }
-    this.camera.position.set(p.x, p.y + EYE, p.z);
-    this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+    const d = this.down * this.down * (3 - 2 * this.down);
+    const sh = this.shake * 0.08;
+    this.camera.position.set(
+      p.x + (Math.random() - 0.5) * sh,
+      p.y + EYE - d * 1.05 + (Math.random() - 0.5) * sh,
+      p.z + (Math.random() - 0.5) * sh,
+    );
+    this.camera.rotation.set(this.pitch + d * 0.5, this.yaw, d * 0.9, 'YXZ');
   }
 
   get eye() {

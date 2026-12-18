@@ -4,6 +4,7 @@ import { GROUP, ALL } from './physics.js';
 import { sfx } from './audio.js';
 
 export const WEAPONS = [
+  { id: 'hands', kind: 'melee', dmg: 7, imp: 18, rate: 0.45, auto: false, range: 1.9, kick: 0 },
   { id: 'pistol', kind: 'gun', dmg: 34, imp: 14, rate: 0.2, auto: false, pellets: 1, spread: 0.004, range: 150, kick: 0.06 },
   { id: 'rifle', kind: 'gun', dmg: 18, imp: 9, rate: 0.085, auto: true, pellets: 1, spread: 0.012, range: 150, kick: 0.03 },
   { id: 'shotgun', kind: 'gun', dmg: 13, imp: 8, rate: 0.85, auto: false, pellets: 9, spread: 0.065, range: 60, kick: 0.14 },
@@ -12,6 +13,9 @@ export const WEAPONS = [
 ];
 
 const MASK = ALL & ~GROUP.PLAYER;
+const GRENADE = WEAPONS.find((w) => w.id === 'grenade');
+// السلاح اللي بيخلّي الناس ترفع إيديها
+export const isArmed = (w) => w.id !== 'hands';
 
 // نموذج السلاح اللي في إيد اللاعب
 function buildViewModels() {
@@ -68,6 +72,14 @@ function buildViewModels() {
   g.position.set(0, 0.04, -0.05);
   g.userData.muzzle = new THREE.Vector3(0, 0, 0);
   models.grenade = g;
+
+  g = new THREE.Group();
+  const skin = new THREE.MeshStandardMaterial({ color: 0xd8b49a, roughness: 0.7 });
+  const sleeve = new THREE.MeshStandardMaterial({ color: 0x2a3552, roughness: 0.8 });
+  g.add(box(0.08, 0.07, 0.09, skin, 0, 0, -0.1));
+  g.add(box(0.07, 0.07, 0.22, sleeve, 0, -0.01, 0.05));
+  g.userData.muzzle = new THREE.Vector3(0, 0, -0.14);
+  models.hands = g;
 
   for (const m of Object.values(models)) {
     m.traverse((o) => { if (o.isMesh) { o.castShadow = false; } });
@@ -163,6 +175,7 @@ export class Arsenal {
 
     this.onShot?.(eye);
     if (w.kind === 'melee') {
+      this.swingW = w;
       sfx.swing();
       // الضربة بتوصل بعد لحظة بسيطة
       setTimeout(() => this.meleeHit(), 90);
@@ -200,7 +213,7 @@ export class Arsenal {
     const mesh = new THREE.Mesh(this.grenadeGeo, this.grenadeMat.clone());
     mesh.castShadow = true;
     this.scene.add(mesh);
-    this.grenades.push({ body, mesh, t: WEAPONS[4].fuse });
+    this.grenades.push({ body, mesh, t: GRENADE.fuse });
   }
 
   clearGrenades() {
@@ -209,7 +222,7 @@ export class Arsenal {
   }
 
   explode(g) {
-    const w = WEAPONS[4];
+    const w = GRENADE;
     const c = g.body.position;
     this.world.removeBody(g.body);
     this.scene.remove(g.mesh);
@@ -248,7 +261,7 @@ export class Arsenal {
   }
 
   meleeHit() {
-    const w = WEAPONS[3];
+    const w = this.swingW || this.weapon;
     const { eye, fwd } = this.aimRay();
     const hit = this.cast(eye, fwd, w.range);
     if (hit) {
@@ -331,6 +344,7 @@ export class Arsenal {
   update(dt, input) {
     // اختيار السلاح
     for (let i = 0; i < WEAPONS.length; i++) if (input.wasPressed('Digit' + (i + 1))) this.select(i);
+    if (input.wasPressed('KeyH')) this.select(0);
     if (input.wasPressed('Swap')) this.select(this.current + 1);
     if (input.wasPressed('SwapBack')) this.select(this.current - 1);
     if (input.wheel) {
@@ -385,6 +399,10 @@ export class Arsenal {
       m.rotation.set(-s * 1.2, 0, 0);
       m.position.set(0, 0.04 + s * 0.12, -0.05 - s * 0.2);
       m.visible = this.anim < 0.5 || this.anim > 0.9;
+    } else if (w.id === 'hands') {
+      const s = Math.sin(this.anim * Math.PI);
+      m.rotation.set(0, 0, 0);
+      m.position.set(-s * 0.08, s * 0.04, -s * 0.28);
     } else if (w.kind === 'melee') {
       const s = Math.sin(this.anim * Math.PI);
       m.rotation.set(-s * 1.4, 0, s * 0.3);

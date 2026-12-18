@@ -22,9 +22,9 @@ const PARTS = [
 const JOINTS = [
   ['pelvis', 'chest', [0, 1.1, 0], Math.PI / 6, Math.PI / 8],
   ['chest', 'head', [0, 1.5, 0], Math.PI / 5, Math.PI / 4],
-  ['chest', 'uArmL', [-0.25, 1.48, 0], Math.PI / 2, Math.PI / 4],
+  ['chest', 'uArmL', [-0.25, 1.48, 0], Math.PI * 0.92, Math.PI / 4],
   ['uArmL', 'lArmL', [-0.25, 1.18, 0], Math.PI / 3, 0.1],
-  ['chest', 'uArmR', [0.25, 1.48, 0], Math.PI / 2, Math.PI / 4],
+  ['chest', 'uArmR', [0.25, 1.48, 0], Math.PI * 0.92, Math.PI / 4],
   ['uArmR', 'lArmR', [0.25, 1.18, 0], Math.PI / 3, 0.1],
   ['pelvis', 'uLegL', [-0.09, 0.9, 0], Math.PI / 4, 0.3],
   ['uLegL', 'lLegL', [-0.09, 0.47, 0], Math.PI / 4, 0.05],
@@ -39,6 +39,15 @@ const TOTAL_MASS = PARTS.reduce((s, p) => s + p[4], 0);
 const UP = new CANNON.Vec3(0, 1, 0);
 const FWD = new CANNON.Vec3(0, 0, 1);
 const RIGHT = new CANNON.Vec3(1, 0, 0);
+const DOWN = new CANNON.Vec3(0, -1, 0);
+
+// الشخصيات: بتحدد هيعمل إيه لما تنزّل السلاح من عليه
+//   coward  = يهرب
+//   fighter = ييجي يضربك أو يزقك
+//   caller  = ينادي على الباقيين يساعدوه
+export const PERSONAS = ['coward', 'fighter', 'caller'];
+const tmpV3 = new CANNON.Vec3();
+const tmpV4 = new CANNON.Vec3();
 
 const SKIN = 0xd8d2c8;
 const ACCENTS = [0xff7a1a, 0x20c7b5, 0x6c8cff, 0xffc93c, 0xe0457b, 0x7bd66c, 0xb07cff, 0x48b9ff, 0xff9d7a, 0xa0a8c0];
@@ -77,6 +86,19 @@ export class Ragdoll {
     this.phase = Math.random() * 6;
     this.fear = 0;
     this.think = 1 + Math.random() * 3;
+    // السلوك
+    this.persona = PERSONAS[index % PERSONAS.length];
+    this.mode = 'calm'; // calm | surrender | flee | attack | call
+    this.modeT = 0;
+    this.aimed = false; // اللاعب موجّه السلاح عليه دلوقتي (main.js بيحددها كل فريم)
+    this.unaimedT = 0;
+    this.pose = 'none'; // none | hands | wave | reach
+    this.face = new CANNON.Vec3();
+    this.facing = false;
+    this.lookAt = null;
+    this.attackCd = 0;
+    this.attacks = 0;
+    this.called = false;
     this.parts = {};
     this.bodies = [];
     this.constraints = [];
@@ -180,7 +202,71 @@ export class Ragdoll {
       p.force.x += (vx - p.velocity.x) * 140 * k;
       p.force.z += (vz - p.velocity.z) * 140 * k;
     }
-    if (this.speed > 0.05 && this.balance > 0.85 && !this.grabbed) this.gait(1 / 90);
+    if (this.balance > 0.6 && !this.grabbed) {
+      if (this.speed > 0.05) this.gait(1 / 90);
+      else if (this.facing) this.turnTo(this.face.x, this.face.z, ['pelvis', 'chest']);
+      if (this.lookAt) {
+        const h = this.parts.head.body.position;
+        this.turnTo(this.lookAt.x - h.x, this.lookAt.z - h.z, ['head'], 0.6);
+      }
+      this.applyPose();
+    }
+  }
+
+  // لف الجسم (أو الراس) ناحية اتجاه أفقي
+  turnTo(dx, dz, names, gain = 1) {
+    if (!dx && !dz) return;
+    const want = Math.atan2(dx, dz);
+    for (const n of names) {
+      const b = this.parts[n].body;
+      const f = b.quaternion.vmult(FWD, tmpV);
+      const err = want - Math.atan2(f.x, f.z);
+      const e = Math.atan2(Math.sin(err), Math.cos(err));
+      b.torque.y += (e * 40 - b.angularVelocity.y * 6) * b.mass * 0.05 * gain;
+    }
+  }
+
+  // يوجّه محور الجزء المحلي +Y (من الإيد للكتف) ناحية target.
+  // الإخماد على الحركة العمودية على المحور بس؛ اللف حوالين المحور نفسه (قصوره الذاتي صغير جداً) بيفجّر الفيزياء
+  align(name, target, gain = 1) {
+    const b = this.parts[name].body;
+    const a = b.quaternion.vmult(UP, tmpV);
+    const axis = a.cross(target, tmpV2);
+    const I = Math.max(b.inertia.x, b.inertia.z);
+    const kp = 320 * I * gain, kd = Math.min(26 * gain, 70) * I;
+    const w = b.angularVelocity;
+    const along = w.x * a.x + w.y * a.y + w.z * a.z;
+    const px = w.x - a.x * along, py = w.y - a.y * along, pz = w.z - a.z * along;
+    b.torque.x += axis.x * kp - px * kd;
+    b.torque.y += axis.y * kp - py * kd;
+    b.torque.z += axis.z * kp - pz * kd;
+  }
+
+  applyPose() {
+    if (this.pose === 'none') return;
+    const chest = this.parts.chest.body;
+    const right = chest.quaternion.vmult(RIGHT, tmpV3);
+    const fwd = chest.quaternion.vmult(FWD, tmpV4);
+    const t = new CANNON.Vec3();
+    const set = (x, y, z) => { t.set(x, y, z); t.normalize(); return t; };
+    if (this.pose === 'hands') {
+      // الإيدين لفوق (بتطلع من على الجنب علشان الحركة تبقى طبيعية)
+      this.align('uArmL', set(DOWN.x - right.x * 0.3, DOWN.y, DOWN.z - right.z * 0.3), 9);
+      this.align('lArmL', set(-right.x * 0.15, -1, -right.z * 0.15), 5);
+      this.align('uArmR', set(DOWN.x + right.x * 0.3, DOWN.y, DOWN.z + right.z * 0.3), 9);
+      this.align('lArmR', set(right.x * 0.15, -1, right.z * 0.15), 5);
+    } else if (this.pose === 'wave') {
+      // إيد يمين بتشاور فوق راسه
+      const w = 0.5 + 0.45 * Math.sin(this.modeT * 9);
+      this.align('uArmR', set(right.x * (0.4 + w * 0.6), -1, right.z * (0.4 + w * 0.6)), 9);
+      this.align('lArmR', set(right.x * w, -1, right.z * w), 5);
+    } else if (this.pose === 'reach') {
+      // الإيدين لقدام (هجوم)
+      this.align('uArmL', set(-fwd.x, 0.15, -fwd.z), 5);
+      this.align('lArmL', set(-fwd.x, 0.1, -fwd.z), 3);
+      this.align('uArmR', set(-fwd.x, 0.15, -fwd.z), 5);
+      this.align('lArmR', set(-fwd.x, 0.1, -fwd.z), 3);
+    }
   }
 
   // مشية: يلف ناحية اتجاهه ويحرك رجليه وإيديه
@@ -210,31 +296,118 @@ export class Ragdoll {
     swing('uArmL', -1, 3 + s); swing('uArmR', 1, 3 + s);
   }
 
-  // تخويف: بيجري بعيد عن مصدر الخطر
-  scare(from, amount = 4) {
-    if (!this.alive) return;
-    this.fear = Math.max(this.fear, amount);
-    this.threat.set(from.x, 0, from.z);
+  setMode(m) {
+    if (this.mode === m) return;
+    this.mode = m;
+    this.modeT = 0;
+    this.unaimedT = 0;
+    this.attacks = 0;
+    this.called = false;
     this.think = 0;
   }
 
-  // المخ: بيقرر يقف ولا يتمشى ولا يهرب
-  brain(dt, arena) {
+  // صوت ضرب نار أو خطر قريب
+  scare(from, amount = 5) {
+    if (!this.alive || this.mode === 'attack') return;
+    if (this.mode === 'surrender' && this.aimed) return; // رافع إيده ومتثبت
+    this.threat.set(from.x, 0, from.z);
+    if (this.persona === 'fighter' && Math.random() < 0.4) { this.setMode('attack'); return; }
+    this.fear = Math.max(this.fear, amount);
+    this.setMode('flee');
+  }
+
+  // ردة الفعل لما اللاعب ينزّل السلاح أو يبص بعيد
+  react(ctx) {
+    this.threat.set(ctx.player.x, 0, ctx.player.z);
+    if (this.persona === 'fighter') this.setMode('attack');
+    else if (this.persona === 'caller') this.setMode('call');
+    else { this.fear = 6; this.setMode('flee'); }
+  }
+
+  // نداء من حد تاني بيطلب مساعدة
+  hearCall(from, ctx) {
+    if (!this.alive || this.mode === 'surrender' || this.mode === 'attack') return;
+    if (this.persona === 'fighter' || (this.persona === 'caller' && Math.random() < 0.5)) this.setMode('attack');
+    else { this.threat.set(ctx.player.x, 0, ctx.player.z); this.fear = 6; this.setMode('flee'); }
+  }
+
+  // المخ: بيقرر يعمل إيه كل فريم
+  brain(dt, arena, ctx) {
+    this.pose = 'none';
+    this.facing = false;
+    this.lookAt = null;
     if (!this.alive) { this.speed = 0; return; }
     const p = this.parts.pelvis.body.position;
+    this.modeT += dt;
+    this.attackCd -= dt;
     this.fear = Math.max(0, this.fear - dt);
     this.think -= dt;
-    if (this.fear > 0) {
-      let dx = p.x - this.threat.x, dz = p.z - this.threat.z;
-      // لو قرب من الحيطة يلف على جنب
-      const lim = arena - 2;
-      if (Math.abs(p.x) > lim) dx = -Math.sign(p.x) * 2 + dz * 0.3;
-      if (Math.abs(p.z) > lim) dz = -Math.sign(p.z) * 2 + dx * 0.3;
-      const l = Math.hypot(dx, dz) || 1;
-      this.goal.set(dx / l, 0, dz / l);
-      this.speed = 3.2;
-      return;
+    const pl = ctx ? ctx.player : null;
+    const dx = pl ? pl.x - p.x : 0, dz = pl ? pl.z - p.z : 0;
+    const dist = Math.hypot(dx, dz);
+    const lookPlayer = () => { if (pl) this.lookAt = pl.head; };
+    const facePlayer = () => { if (pl) { this.face.set(dx, 0, dz); this.facing = true; } };
+
+    // السلاح متوجه عليه: يرفع إيده (إلا لو بيهجم وقرب منك خلاص)
+    if (ctx && ctx.armed && this.aimed && dist < 25 && this.balance > 0.6 &&
+        this.mode !== 'surrender' && !(this.mode === 'attack' && dist < 2.2)) {
+      this.setMode('surrender');
     }
+
+    switch (this.mode) {
+      case 'surrender': {
+        this.speed = 0;
+        this.pose = 'hands';
+        facePlayer();
+        lookPlayer();
+        const covered = ctx && ctx.armed && this.aimed;
+        this.unaimedT = covered ? 0 : this.unaimedT + dt;
+        if (this.unaimedT > 0.9 && ctx) this.react(ctx);
+        return;
+      }
+      case 'attack': {
+        if (!pl) { this.setMode('calm'); return; }
+        this.goal.set(dx / (dist || 1), 0, dz / (dist || 1));
+        this.speed = dist > 1.3 ? 3.6 : 0;
+        facePlayer();
+        lookPlayer();
+        if (dist < 3) this.pose = 'reach';
+        if (dist < 1.35 && this.attackCd <= 0 && this.balance > 0.8) {
+          const type = Math.random() < 0.45 ? 'push' : 'punch';
+          ctx.onAttack?.(this, type, dx / (dist || 1), dz / (dist || 1));
+          this.attackCd = 1.3;
+          this.attacks++;
+        }
+        if (this.attacks >= 3 || this.modeT > 14) {
+          if (Math.random() < 0.5) { this.fear = 5; this.threat.set(pl.x, 0, pl.z); this.setMode('flee'); } else this.setMode('calm');
+        }
+        return;
+      }
+      case 'call': {
+        this.speed = 0;
+        this.pose = 'wave';
+        lookPlayer();
+        if (!this.called && this.modeT > 0.25 && ctx) {
+          this.called = true;
+          ctx.onCall?.(this);
+        }
+        if (this.modeT > 2.6) { this.fear = 6; this.setMode('flee'); }
+        return;
+      }
+      case 'flee': {
+        if (this.fear <= 0) { this.setMode('calm'); break; }
+        let fx = p.x - this.threat.x, fz = p.z - this.threat.z;
+        const lim = arena - 2;
+        if (Math.abs(p.x) > lim) fx = -Math.sign(p.x) * 2 + fz * 0.3;
+        if (Math.abs(p.z) > lim) fz = -Math.sign(p.z) * 2 + fx * 0.3;
+        const l = Math.hypot(fx, fz) || 1;
+        this.goal.set(fx / l, 0, fz / l);
+        this.speed = 3.2;
+        return;
+      }
+    }
+
+    // calm: يتمشى أو يقف، واللي قريب بيبص على اللاعب
     if (this.think <= 0) {
       if (Math.random() < 0.45) {
         this.speed = 0;
@@ -245,11 +418,15 @@ export class Ragdoll {
         this.think = 4 + Math.random() * 5;
       }
     }
+    if (pl && dist < 9) {
+      lookPlayer();
+      if (this.speed === 0 && dist < 6) facePlayer();
+    }
     if (this.speed > 0) {
-      const dx = this.target.x - p.x, dz = this.target.z - p.z;
-      const l = Math.hypot(dx, dz);
+      const tx = this.target.x - p.x, tz = this.target.z - p.z;
+      const l = Math.hypot(tx, tz);
       if (l < 0.6) { this.speed = 0; this.think = 1.5 + Math.random() * 3; return; }
-      this.goal.set(dx / l, 0, dz / l);
+      this.goal.set(tx / l, 0, tz / l);
     }
   }
 
@@ -265,8 +442,11 @@ export class Ragdoll {
     const push = impulse.length();
     this.stun = Math.max(this.stun, Math.min(4, 0.5 + push * 0.12 + real * 0.02));
     if (this.health <= 0 && this.alive) this.die();
-    this.fear = Math.max(this.fear, 6);
-    this.think = 0;
+    else if (this.mode !== 'attack') {
+      // المقاتل ساعات بيرد الضربة، والباقيين بيهربوا
+      if (this.persona === 'fighter' && Math.random() < 0.5) this.setMode('attack');
+      else { this.fear = Math.max(this.fear, 6); this.setMode('flee'); }
+    }
     return { killed: wasAlive && !this.alive, damage: real };
   }
 
@@ -277,8 +457,8 @@ export class Ragdoll {
     for (const b of this.bodies) b.allowSleep = true;
   }
 
-  update(dt, arena = 18) {
-    this.brain(dt, arena);
+  update(dt, arena = 18, ctx = null) {
+    this.brain(dt, arena, ctx);
     if (this.alive) {
       if (this.grabbed) this.stun = Math.max(this.stun, 0.8);
       if (this.stun > 0) {
