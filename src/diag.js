@@ -45,15 +45,15 @@ export function tick(state) {
   box.hidden = false;
   const i = state.input;
   const pads = (navigator.getGamepads ? [...navigator.getGamepads()] : []).filter(Boolean);
-  const pad = pads[0];
+  const padLines = pads.map((pad, n) => `gamepad#${n} ${pad.id.slice(0, 44)} map=${pad.mapping || 'none'} conn=${pad.connected}\n   axes ${[...pad.axes].map((a) => a.toFixed(2)).join(',')}  pressed [${pad.buttons.map((x, k) => (x.pressed || x.value > 0.4 ? k : '')).filter((x) => x !== '').join(',')}]`);
   const lines = [
     `3ELiveX diag (F2)  fps ${fps}  frames ${frameCount}`,
-    `playing ${state.playing}  input.enabled ${i.enabled}  touchMode ${i.touchMode}`,
+    `playing ${state.playing}  input.enabled ${i.enabled}  touchMode ${i.touchMode}  pureTouch ${i.pureTouch}  canLock ${i.canLock}`,
     `pointerLock ${i.locked}  noLock ${i.noLock}  focus ${document.hasFocus()}  active <${document.activeElement?.tagName?.toLowerCase()}>`,
     `keys held [${[...i.keys].join(' ')}]  last key ${lastKey}`,
     `mouse ${lastMouse}  ${lastPointer}  fire ${i.firing} grab ${i.grabbing}`,
     `move ${i.moveX.toFixed(2)},${i.moveY.toFixed(2)}`,
-    `gamepad ${pad ? pad.id.slice(0, 40) + ' map=' + pad.mapping + ' axes ' + [...pad.axes].map((a) => a.toFixed(2)).join(',') + ' btn ' + pad.buttons.map((b, n) => (b.pressed ? n : '')).filter((x) => x !== '').join(',') : 'none'}`,
+    ...(padLines.length ? padLines : ['gamepad none']),
     `player ${state.player.body.position.x.toFixed(2)},${state.player.body.position.z.toFixed(2)} yaw ${state.player.yaw.toFixed(2)}`,
     `ua ${navigator.userAgent.replace(/Mozilla\/5.0 /, '').slice(0, 90)}`,
   ];

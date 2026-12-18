@@ -15,10 +15,13 @@ export class Input {
     this.run = false;
     this.wheel = 0;
     this.locked = false;
-    this.noLock = false; // المتصفح رفض قفل الماوس: نبص بالسحب
+    this.lockFailedAt = -1e9; // آخر مرة المتصفح رفض قفل الماوس
+    this.noLock = false; // للتشخيص بس
     this.enabled = false;
     // جهاز لمس بس (موبايل/تابلت) من غير ماوس
-    this.touchMode = matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches;
+    // pureTouch: جهاز من غير ماوس خالص. touchMode بيتحكم في ظهور أزرار الشاشة بس
+    this.pureTouch = matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches;
+    this.touchMode = this.pureTouch;
     this.lastTouch = 0;
     this.pad = { prev: [], fire: false, grab: false, stick: { x: 0, y: 0 } };
     this.vr = { x: 0, y: 0, fire: false, run: false }; // بيملاها vr.js
@@ -43,13 +46,19 @@ export class Input {
     addEventListener('blur', () => { this.keys.clear(); this.fire = false; });
   }
 
+  get canLock() {
+    return !this.pureTouch && !this.isHeadset && !!this.canvas.requestPointerLock;
+  }
+
+  // بنطلب قفل الماوس؛ لو المتصفح رفض بنكمّل بالسحب ونحاول تاني مع الضغطة الجاية
   requestLock() {
-    if (this.touchMode || this.noLock) return;
+    if (!this.canLock || this.locked) return;
+    const fail = () => { this.lockFailedAt = performance.now(); this.noLock = true; };
     try {
       const p = this.canvas.requestPointerLock();
-      if (p && p.catch) p.catch(() => { this.noLock = true; });
+      if (p && p.catch) p.catch(fail);
     } catch {
-      this.noLock = true;
+      fail();
     }
   }
 
@@ -57,7 +66,8 @@ export class Input {
     const c = this.canvas;
     c.addEventListener('mousedown', (e) => {
       if (!this.enabled || performance.now() - this.lastTouch < 800) return;
-      if (!this.locked && !this.dragLook) { this.requestLock(); return; }
+      // أول ضغطة بتقفل الماوس جوه اللعبة (ومش بتضرب)
+      if (!this.locked && this.canLock && performance.now() - this.lockFailedAt > 1500) { this.requestLock(); return; }
       if (e.button === 0) { this.fire = true; this.pressed.add('Fire'); }
       if (e.button === 2) { this.grab = true; this.pressed.add('Grab'); }
     });
@@ -68,8 +78,8 @@ export class Input {
     c.addEventListener('contextmenu', (e) => e.preventDefault());
     addEventListener('mousemove', (e) => {
       if (!this.enabled || performance.now() - this.lastTouch < 800) return;
-      // مقفول: حركة الماوس = نظر. مش مقفول: النظر بالسحب
-      if (this.locked || (this.dragLook && e.buttons)) {
+      // مقفول: حركة الماوس = نظر. مش مقفول (المتصفح رفض): النظر بالسحب
+      if (this.locked || e.buttons) {
         this.look.x += e.movementX;
         this.look.y += e.movementY;
       }
@@ -78,14 +88,10 @@ export class Input {
     document.addEventListener('pointerlockchange', () => {
       const was = this.locked;
       this.locked = document.pointerLockElement === c;
+      if (this.locked) this.noLock = false;
       if (was && !this.locked) { this.fire = false; this.grab = false; this.keys.clear(); this.onUnlock?.(); }
     });
-    document.addEventListener('pointerlockerror', () => { this.noLock = true; });
-  }
-
-  // من غير قفل الماوس (رفض المتصفح أو وضع اللمس): النظر بسحب الماوس
-  get dragLook() {
-    return this.noLock || this.touchMode;
+    document.addEventListener('pointerlockerror', () => { this.lockFailedAt = performance.now(); this.noLock = true; });
   }
 
   setTouchMode(on) {
@@ -165,28 +171,38 @@ export class Input {
     btn('tMenu', () => this.onMenu?.());
   }
 
-  // دراع التحكم: بتتنادى كل فريم
+  // دراع التحكم: بتتنادى كل فريم. بنجمع كل الأدرع المتوصلة مع بعض،
+  // علشان لو فيه دراع وهمي (زي برامج النظارات) ميغطيش على الحقيقي
   pollGamepad(dt) {
-    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-    let gp = null;
-    for (const p of pads) if (p && p.connected) { gp = p; break; }
+    const pads = navigator.getGamepads ? [...navigator.getGamepads()].filter((p) => p && p.connected) : [];
     const P = this.pad;
-    if (!gp) {
-      if (P.stick.x || P.stick.y) { P.stick.x = P.stick.y = 0; }
+    P.count = pads.length;
+    if (!pads.length) {
+      P.stick.x = P.stick.y = 0;
+      P.fire = P.grab = false;
       return;
     }
-    const b = (i) => !!(gp.buttons[i] && (gp.buttons[i].pressed || gp.buttons[i].value > 0.4));
+    const btn = [];
+    const axes = [0, 0, 0, 0];
+    for (const gp of pads) {
+      gp.buttons.forEach((x, i) => { if (x && (x.pressed || x.value > 0.4)) btn[i] = true; });
+      for (let i = 0; i < 4; i++) {
+        const v = gp.axes[i] || 0;
+        if (Math.abs(v) > Math.abs(axes[i])) axes[i] = v;
+      }
+    }
+    const b = (i) => !!btn[i];
     const edge = (i) => b(i) && !P.prev[i];
 
     // اليسار حركة، اليمين نظر
-    P.stick.x = dz(gp.axes[0] || 0);
-    P.stick.y = dz(gp.axes[1] || 0);
-    const rx = dz(gp.axes[2] || 0), ry = dz(gp.axes[3] || 0);
+    P.stick.x = dz(axes[0]);
+    P.stick.y = dz(axes[1]);
+    const rx = dz(axes[2]), ry = dz(axes[3]);
     this.look.x += rx * Math.abs(rx) * 1300 * dt;
     this.look.y += ry * Math.abs(ry) * 900 * dt;
 
     if (this.enabled) {
-      // RT ضرب، LT مسك، A قفز، B بطيء، X إعادة، Y أو RB/LB تغيير السلاح، Start قائمة، L3 جري
+      // RT ضرب، LT مسك، A قفز، B بطيء، X إعادة، Y أو RB/LB تغيير السلاح، Start قائمة، L3 جري، ↑ مانيكان
       const fire = b(7);
       if (fire && !P.fire) this.pressed.add('Fire');
       P.fire = fire;
@@ -201,9 +217,12 @@ export class Input {
       if (edge(4)) this.pressed.add('SwapBack');
       if (edge(12)) this.pressed.add('Spawn');
       this.run = b(10);
+    } else if (edge(0)) {
+      // A في القائمة = ابدأ
+      this.onPadStart?.();
     }
-    if (edge(9)) this.onPadStart?.();
-    P.prev = gp.buttons.map((x) => x.pressed || x.value > 0.4);
+    if (edge(9) || edge(8)) this.onPadStart?.();
+    P.prev = btn;
   }
 
   // القيم المجمعة اللي باقي اللعبة بتقراها

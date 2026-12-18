@@ -235,7 +235,8 @@ function openMenu() {
   if (document.pointerLockElement) document.exitPointerLock();
   refreshTexts();
 }
-function startPlay() {
+// fromPad: بدأ من الدراع، والمتصفح مش بيسمح بقفل الماوس من غير ضغطة ماوس
+function startPlay(fromPad = false) {
   initAudio();
   if (countChanged || !started) { if (started) resetArena(); countChanged = false; }
   started = true;
@@ -244,10 +245,10 @@ function startPlay() {
   menu.hidden = true;
   hud.hidden = false;
   touchUI.hidden = !input.touchMode;
-  if (!input.touchMode) input.requestLock();
-  else document.documentElement.requestFullscreen?.().catch(() => {});
+  if (input.pureTouch) document.documentElement.requestFullscreen?.().catch(() => {});
+  else if (fromPad !== true) input.requestLock();
 }
-bPlay.addEventListener('click', startPlay);
+bPlay.addEventListener('click', () => startPlay(false));
 
 // ---------- VR ----------
 const vr = new VR({
@@ -284,7 +285,7 @@ bVR.addEventListener('click', () => {
 document.getElementById('bReset').addEventListener('click', () => { resetArena(); startPlay(); });
 input.onUnlock = () => { if (playing) openMenu(); };
 input.onMenu = openMenu;
-input.onPadStart = () => (playing ? openMenu() : startPlay());
+input.onPadStart = () => (playing ? openMenu() : startPlay(true));
 input.onTouchMode = (on) => { touchUI.hidden = !(on && playing); refreshTexts(); };
 let padName = '';
 input.onPad = (id) => { padName = id; refreshTexts(); };
