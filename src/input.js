@@ -49,6 +49,7 @@ export class Input {
 
   // ---------- الجهاز النشط ----------
   setDevice(d) {
+    if (d === 'mouse') this.hasMouse = true;
     if (this.device === d) return;
     this.device = d;
     // تنضيف قنوات الأجهزة التانية علشان ميفضلش زرار "متعلّق"
@@ -59,11 +60,12 @@ export class Input {
 
   // للتوافق مع باقي الكود: أزرار اللمس بتظهر بس في وضع اللمس
   get touchMode() {
-    return this.device === 'touch' || (this.device === null && !this.hasMouse);
+    return this.device === 'touch' || (this.device === null && !this.hasMouse && this.hasTouch);
   }
 
+  // لمس بس: لو آخر حاجة اتلمست كانت صباع (مش على حسب سؤال المتصفح عن الماوس)
   get pureTouch() {
-    return !this.hasMouse;
+    return this.device === 'touch' || (this.device === null && !this.hasMouse && this.hasTouch);
   }
 
   // ---------- الكيبورد ----------
@@ -82,7 +84,9 @@ export class Input {
 
   // ---------- الماوس واللمس (Pointer Events) ----------
   get canLock() {
-    return this.hasMouse && !this.isHeadset && typeof this.canvas.requestPointerLock === 'function';
+    // مش بنسأل المتصفح "فيه ماوس؟": أجهزة كتير بترد غلط (شاشة لمس، قلم، شاشة افتراضية).
+    // الضغطة نفسها هي اللي بتقول إن ده ماوس
+    return !this.isHeadset && typeof this.canvas.requestPointerLock === 'function';
   }
 
   get wantsLock() {
@@ -113,6 +117,14 @@ export class Input {
 
   setupPointer() {
     const c = this.canvas;
+    // أي ضغطة أو حركة في الصفحة كلها (حتى أزرار القائمة) بتحدد الجهاز قبل أي حاجة تانية
+    addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse') this.setDevice('mouse');
+      else if (e.pointerType === 'touch' || e.pointerType === 'pen') this.setDevice('touch');
+    }, true);
+    addEventListener('mousemove', (e) => {
+      if ((e.movementX || e.movementY) && !e.sourceCapabilities?.firesTouchEvents) this.setDevice('mouse');
+    }, true);
     c.style.touchAction = 'none';
     let touchLook = null, tlx = 0, tly = 0;
 
