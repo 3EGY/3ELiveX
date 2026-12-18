@@ -52,11 +52,11 @@ export class Player {
     if (k.has('KeyS') || k.has('ArrowDown')) f -= 1;
     if (k.has('KeyD') || k.has('ArrowRight')) r += 1;
     if (k.has('KeyA') || k.has('ArrowLeft')) r -= 1;
-    f -= input.move.y;
-    r += input.move.x;
+    f -= input.moveY;
+    r += input.moveX;
     const mag = Math.hypot(f, r);
     if (mag > 1) { f /= mag; r /= mag; }
-    const running = k.has('ShiftLeft') || k.has('ShiftRight') || Math.hypot(input.move.x, input.move.y) > 0.92;
+    const running = k.has('ShiftLeft') || k.has('ShiftRight') || input.run || Math.hypot(input.moveX, input.moveY) > 0.92;
     const speed = running ? RUN : WALK;
 
     const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);

@@ -26,6 +26,8 @@ const DICT = {
     slow: 'بطيء',
     hintPc: 'زر يسار: ضرب — زر يمين: مسك — Q: بطيء — R: إعادة — Esc: القائمة',
     hintTouch: '',
+    hintPad: 'RT: ضرب — LT: مسك — A: قفز — B: بطيء — X: إعادة — Y: سلاح — Start: القائمة',
+    padOn: '🎮 دراع التحكم متوصل — اضغط Start علشان تبدأ',
     weapons: { pistol: 'مسدس', rifle: 'رشاش', shotgun: 'خرطوش', hammer: 'مطرقة' },
     keys: [
       ['W A S D / الأسهم', 'الحركة'],
@@ -74,6 +76,8 @@ const DICT = {
     slow: 'Slow',
     hintPc: 'LMB: fire — RMB: grab — Q: slow-mo — R: reset — Esc: menu',
     hintTouch: '',
+    hintPad: 'RT: fire — LT: grab — A: jump — B: slow-mo — X: reset — Y: weapon — Start: menu',
+    padOn: '🎮 Controller connected — press Start to play',
     weapons: { pistol: 'Pistol', rifle: 'Rifle', shotgun: 'Shotgun', hammer: 'Hammer' },
     keys: [
       ['W A S D / arrows', 'Move'],

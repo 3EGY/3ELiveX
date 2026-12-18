@@ -24,7 +24,7 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x0d1220);
@@ -143,6 +143,8 @@ function refreshTexts() {
   setLang(settings.lang);
   bPlay.textContent = t(started ? 'resume' : 'play');
   document.getElementById('hint').hidden = input.touchMode;
+  document.getElementById('padHint').hidden = !padName;
+  document.getElementById('padMsg').hidden = !padName;
   renderWeaponBar();
   renderKeys();
 }
@@ -202,13 +204,19 @@ function startPlay() {
   menu.hidden = true;
   hud.hidden = false;
   touchUI.hidden = !input.touchMode;
-  if (!input.touchMode) canvas.requestPointerLock();
+  if (!input.touchMode) input.requestLock();
   else document.documentElement.requestFullscreen?.().catch(() => {});
 }
 bPlay.addEventListener('click', startPlay);
 document.getElementById('bReset').addEventListener('click', () => { resetArena(); startPlay(); });
-input.onUnlock = () => { if (playing && !input.touchMode) openMenu(); };
+input.onUnlock = () => { if (playing) openMenu(); };
 input.onMenu = openMenu;
+input.onPadStart = () => (playing ? openMenu() : startPlay());
+input.onTouchMode = (on) => { touchUI.hidden = !(on && playing); refreshTexts(); };
+let padName = '';
+input.onPad = (id) => { padName = id; refreshTexts(); };
+// Esc يفتح القائمة حتى لو الماوس مش مقفول
+addEventListener('keydown', (e) => { if (e.code === 'Escape' && playing && !input.locked) openMenu(); });
 
 // ---------- الحلقة ----------
 let timeScale = 1;
@@ -220,6 +228,7 @@ function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
 
+  input.pollGamepad(dt);
   if (playing) {
     if (input.wasPressed('KeyQ')) {
       timeScale = timeScale === 1 ? 0.25 : 1;
@@ -257,4 +266,4 @@ openMenu();
 requestAnimationFrame(frame);
 
 // للتجربة من الكونسول
-window.__game = { world, rags, player, arsenal, settings, getLang };
+window.__game = { world, get rags() { return rags; }, player, arsenal, settings, getLang, input };

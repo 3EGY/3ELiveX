@@ -35,13 +35,13 @@ summary{cursor:pointer;color:var(--acc2);font-weight:700}
 #hitmark{position:absolute;left:50%;top:50%;width:30px;height:30px;margin:-15px 0 0 -15px;border:2px solid var(--acc);border-radius:50%;opacity:0;transition:opacity .15s}
 #hitmark.show{opacity:1;transition:none}
 #hitmark.kill{border-color:#ff2a2a}
-#stats{position:absolute;top:14px;inset-inline-start:16px;background:#0008;padding:6px 12px;border-radius:8px;font-size:15px}
+#stats{position:absolute;top:14px;left:16px;background:#0008;padding:6px 12px;border-radius:8px;font-size:15px}
 #slowTag{position:absolute;top:14px;left:50%;transform:translateX(-50%);background:var(--acc2);color:#04201d;font-weight:800;padding:4px 12px;border-radius:8px}
 #weapons{position:absolute;bottom:16px;left:50%;transform:translateX(-50%);display:flex;gap:6px}
 #weapons div{background:#0009;border:1px solid var(--line);border-radius:8px;padding:6px 12px;font-size:14px;color:var(--mute)}
 #weapons div.on{border-color:var(--acc);color:var(--ink);background:#2a1606cc}
 #weapons div i{font-style:normal;opacity:.6;margin-inline-end:6px}
-#hint{position:absolute;bottom:62px;left:50%;transform:translateX(-50%);font-size:13px;color:var(--mute);background:#0006;padding:4px 10px;border-radius:6px;white-space:nowrap}
+#hint,#padHint{position:absolute;bottom:62px;left:50%;transform:translateX(-50%);font-size:13px;color:var(--mute);background:#0006;padding:4px 10px;border-radius:6px;white-space:nowrap}
 
 /* أزرار اللمس */
 #touch{position:fixed;inset:0;z-index:6;pointer-events:none}
@@ -56,3 +56,5 @@ summary{cursor:pointer;color:var(--acc2);font-weight:700}
 #tSwap{right:130px;bottom:130px}
 #tSlow{right:200px;bottom:120px}
 #tMenu{right:16px;top:16px;width:48px;height:48px;font-size:20px}
+#padHint{bottom:90px}
+.pad{margin:12px 0 0;text-align:center;color:var(--acc2);font-weight:700}

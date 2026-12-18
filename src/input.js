@@ -1,115 +1,213 @@
-// تجميع المدخلات من الكيبورد والماوس واللمس في مكان واحد
+// تجميع المدخلات من الكيبورد والماوس واللمس ودراع التحكم في مكان واحد.
+// كل الطرق شغالة مع بعض طول الوقت؛ أزرار اللمس بتظهر أول ما الشاشة تتلمس فعلاً.
+const DEAD = 0.18;
+const dz = (v) => (Math.abs(v) < DEAD ? 0 : (v - Math.sign(v) * DEAD) / (1 - DEAD));
+
 export class Input {
   constructor(canvas) {
     this.canvas = canvas;
     this.keys = new Set();
     this.pressed = new Set(); // أزرار اتضغطت في الفريم ده بس
     this.look = { x: 0, y: 0 };
-    this.move = { x: 0, y: 0 }; // من عصا اللمس
+    this.move = { x: 0, y: 0 }; // من عصا الشاشة أو الدراع
     this.fire = false;
     this.grab = false;
+    this.run = false;
     this.wheel = 0;
     this.locked = false;
-    this.touchMode = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+    this.noLock = false; // المتصفح رفض قفل الماوس: نبص بالسحب
     this.enabled = false;
+    // جهاز لمس بس (موبايل/تابلت) من غير ماوس
+    this.touchMode = matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches;
+    this.lastTouch = 0;
+    this.pad = { prev: [], fire: false, grab: false, stick: { x: 0, y: 0 } };
 
+    this.setupKeyboard();
+    this.setupMouse();
+    this.setupTouch();
+    addEventListener('gamepadconnected', (e) => this.onPad?.(e.gamepad.id));
+  }
+
+  setupKeyboard() {
     addEventListener('keydown', (e) => {
       if (!this.enabled) return;
       if (!this.keys.has(e.code)) this.pressed.add(e.code);
       this.keys.add(e.code);
-      if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+      if (e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'Tab') e.preventDefault();
     });
     addEventListener('keyup', (e) => this.keys.delete(e.code));
-    addEventListener('blur', () => { this.keys.clear(); this.fire = false; this.grab = false; });
+    addEventListener('blur', () => { this.keys.clear(); this.fire = false; });
+  }
 
-    canvas.addEventListener('mousedown', (e) => {
-      if (!this.enabled || this.touchMode) return;
-      if (!this.locked) { canvas.requestPointerLock(); return; }
+  requestLock() {
+    if (this.touchMode || this.noLock) return;
+    try {
+      const p = this.canvas.requestPointerLock();
+      if (p && p.catch) p.catch(() => { this.noLock = true; });
+    } catch {
+      this.noLock = true;
+    }
+  }
+
+  setupMouse() {
+    const c = this.canvas;
+    c.addEventListener('mousedown', (e) => {
+      if (!this.enabled || performance.now() - this.lastTouch < 800) return;
+      if (!this.locked && !this.dragLook) { this.requestLock(); return; }
       if (e.button === 0) { this.fire = true; this.pressed.add('Fire'); }
       if (e.button === 2) { this.grab = true; this.pressed.add('Grab'); }
     });
     addEventListener('mouseup', (e) => {
       if (e.button === 0) this.fire = false;
-      if (e.button === 2) { this.grab = false; this.pressed.add('GrabUp'); }
+      if (e.button === 2 && this.grab) { this.grab = false; this.pressed.add('GrabUp'); }
     });
-    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    c.addEventListener('contextmenu', (e) => e.preventDefault());
     addEventListener('mousemove', (e) => {
-      if (!this.locked) return;
-      this.look.x += e.movementX;
-      this.look.y += e.movementY;
+      if (!this.enabled || performance.now() - this.lastTouch < 800) return;
+      // مقفول: حركة الماوس = نظر. مش مقفول: النظر بالسحب
+      if (this.locked || (this.dragLook && e.buttons)) {
+        this.look.x += e.movementX;
+        this.look.y += e.movementY;
+      }
     });
-    addEventListener('wheel', (e) => { if (this.locked) this.wheel += Math.sign(e.deltaY); }, { passive: true });
+    addEventListener('wheel', (e) => { if (this.enabled) this.wheel += Math.sign(e.deltaY); }, { passive: true });
     document.addEventListener('pointerlockchange', () => {
-      this.locked = document.pointerLockElement === canvas;
-      if (!this.locked) { this.fire = false; this.grab = false; this.keys.clear(); this.onUnlock?.(); }
+      const was = this.locked;
+      this.locked = document.pointerLockElement === c;
+      if (was && !this.locked) { this.fire = false; this.grab = false; this.keys.clear(); this.onUnlock?.(); }
     });
+    document.addEventListener('pointerlockerror', () => { this.noLock = true; });
+  }
 
-    this.setupTouch();
+  // من غير قفل الماوس (رفض المتصفح أو وضع اللمس): النظر بسحب الماوس
+  get dragLook() {
+    return this.noLock || this.touchMode;
+  }
+
+  setTouchMode(on) {
+    if (this.touchMode === on) return;
+    this.touchMode = on;
+    this.onTouchMode?.(on);
   }
 
   setupTouch() {
+    // عصا الحركة: pointer events علشان تشتغل باللمس وبالماوس
     const stick = document.getElementById('stick');
     const knob = document.getElementById('knob');
-    let stickId = null, lookId = null, lx = 0, ly = 0;
     const R = 60;
-
-    const stickMove = (t) => {
+    let stickPtr = null;
+    const stickMove = (e) => {
       const r = stick.getBoundingClientRect();
-      let dx = t.clientX - (r.left + r.width / 2);
-      let dy = t.clientY - (r.top + r.height / 2);
+      let dx = e.clientX - (r.left + r.width / 2);
+      let dy = e.clientY - (r.top + r.height / 2);
       const d = Math.hypot(dx, dy);
       if (d > R) { dx *= R / d; dy *= R / d; }
       knob.style.transform = `translate(${dx}px,${dy}px)`;
       this.move.x = dx / R;
       this.move.y = dy / R;
     };
-    stick.addEventListener('touchstart', (e) => { e.preventDefault(); stickId = e.changedTouches[0].identifier; stickMove(e.changedTouches[0]); }, { passive: false });
+    const stickEnd = () => { stickPtr = null; this.move.x = this.move.y = 0; knob.style.transform = ''; };
+    stick.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      stickPtr = e.pointerId;
+      stick.setPointerCapture(e.pointerId);
+      stickMove(e);
+    });
+    stick.addEventListener('pointermove', (e) => { if (e.pointerId === stickPtr) stickMove(e); });
+    stick.addEventListener('pointerup', stickEnd);
+    stick.addEventListener('pointercancel', stickEnd);
 
-    this.canvas.addEventListener('touchstart', (e) => {
+    // النظر بسحب الصباع على الشاشة
+    let lookId = null, lx = 0, ly = 0;
+    addEventListener('touchstart', (e) => {
+      this.lastTouch = performance.now();
+      this.setTouchMode(true);
       if (!this.enabled) return;
       for (const t of e.changedTouches) {
-        if (lookId === null) { lookId = t.identifier; lx = t.clientX; ly = t.clientY; }
+        if (t.target === this.canvas && lookId === null) { lookId = t.identifier; lx = t.clientX; ly = t.clientY; }
       }
     }, { passive: true });
-
     addEventListener('touchmove', (e) => {
       for (const t of e.changedTouches) {
-        if (t.identifier === stickId) stickMove(t);
-        else if (t.identifier === lookId) {
+        if (t.identifier === lookId) {
           this.look.x += (t.clientX - lx) * 1.6;
           this.look.y += (t.clientY - ly) * 1.6;
           lx = t.clientX; ly = t.clientY;
         }
       }
     }, { passive: true });
-
-    const end = (e) => {
-      for (const t of e.changedTouches) {
-        if (t.identifier === stickId) { stickId = null; this.move.x = this.move.y = 0; knob.style.transform = ''; }
-        if (t.identifier === lookId) lookId = null;
-      }
-    };
+    const end = (e) => { for (const t of e.changedTouches) if (t.identifier === lookId) lookId = null; };
     addEventListener('touchend', end);
     addEventListener('touchcancel', end);
 
-    const hold = (id, on, off) => {
+    const btn = (id, down, up) => {
       const el = document.getElementById(id);
-      el.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); on(el); }, { passive: false });
-      el.addEventListener('touchend', (e) => { e.preventDefault(); off?.(el); }, { passive: false });
+      el.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); down(el); });
+      if (up) {
+        el.addEventListener('pointerup', (e) => { e.preventDefault(); up(el); });
+        el.addEventListener('pointerleave', () => up(el));
+      }
     };
-    hold('tFire', () => { this.fire = true; this.pressed.add('Fire'); }, () => { this.fire = false; });
-    hold('tGrab', (el) => {
-      // زر المسك على الموبايل بيشتغل on/off
+    btn('tFire', () => { this.fire = true; this.pressed.add('Fire'); }, () => { this.fire = false; });
+    btn('tGrab', (el) => {
+      // زر المسك على الشاشة بيشتغل on/off
       if (this.grab) { this.grab = false; this.pressed.add('GrabUp'); el.classList.remove('on'); }
       else { this.grab = true; this.pressed.add('Grab'); el.classList.add('on'); }
     });
-    hold('tJump', () => this.pressed.add('Space'));
-    hold('tSwap', () => this.pressed.add('Swap'));
-    hold('tSlow', () => this.pressed.add('KeyQ'));
-    hold('tMenu', () => this.onMenu?.());
+    btn('tJump', () => this.pressed.add('Space'));
+    btn('tSwap', () => this.pressed.add('Swap'));
+    btn('tSlow', () => this.pressed.add('KeyQ'));
+    btn('tMenu', () => this.onMenu?.());
   }
 
+  // دراع التحكم: بتتنادى كل فريم
+  pollGamepad(dt) {
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    let gp = null;
+    for (const p of pads) if (p && p.connected) { gp = p; break; }
+    const P = this.pad;
+    if (!gp) {
+      if (P.stick.x || P.stick.y) { P.stick.x = P.stick.y = 0; }
+      return;
+    }
+    const b = (i) => !!(gp.buttons[i] && (gp.buttons[i].pressed || gp.buttons[i].value > 0.4));
+    const edge = (i) => b(i) && !P.prev[i];
+
+    // اليسار حركة، اليمين نظر
+    P.stick.x = dz(gp.axes[0] || 0);
+    P.stick.y = dz(gp.axes[1] || 0);
+    const rx = dz(gp.axes[2] || 0), ry = dz(gp.axes[3] || 0);
+    this.look.x += rx * Math.abs(rx) * 1300 * dt;
+    this.look.y += ry * Math.abs(ry) * 900 * dt;
+
+    if (this.enabled) {
+      // RT ضرب، LT مسك، A قفز، B بطيء، X إعادة، Y أو RB/LB تغيير السلاح، Start قائمة، L3 جري
+      const fire = b(7);
+      if (fire && !P.fire) this.pressed.add('Fire');
+      P.fire = fire;
+      const grab = b(6);
+      if (grab && !P.grab) this.pressed.add('Grab');
+      if (!grab && P.grab) this.pressed.add('GrabUp');
+      P.grab = grab;
+      if (edge(0)) this.pressed.add('Space');
+      if (edge(1)) this.pressed.add('KeyQ');
+      if (edge(2)) this.pressed.add('KeyR');
+      if (edge(3) || edge(5)) this.pressed.add('Swap');
+      if (edge(4)) this.pressed.add('SwapBack');
+      this.run = b(10);
+    }
+    if (edge(9)) this.onPadStart?.();
+    P.prev = gp.buttons.map((x) => x.pressed || x.value > 0.4);
+  }
+
+  // القيم المجمعة اللي باقي اللعبة بتقراها
+  get moveX() { return Math.max(-1, Math.min(1, this.move.x + this.pad.stick.x)); }
+  get moveY() { return Math.max(-1, Math.min(1, this.move.y + this.pad.stick.y)); }
+  get firing() { return this.fire || this.pad.fire; }
+  get grabbing() { return this.grab || this.pad.grab; }
+
   releaseGrabButton() {
+    this.grab = false;
     document.getElementById('tGrab').classList.remove('on');
   }
 

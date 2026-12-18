@@ -222,6 +222,7 @@ export class Arsenal {
     // اختيار السلاح
     for (let i = 0; i < WEAPONS.length; i++) if (input.wasPressed('Digit' + (i + 1))) this.select(i);
     if (input.wasPressed('Swap')) this.select(this.current + 1);
+    if (input.wasPressed('SwapBack')) this.select(this.current - 1);
     if (input.wheel) {
       if (this.held) this.holdDist = Math.max(1, Math.min(6, this.holdDist - input.wheel * 0.4));
       else this.select(this.current + input.wheel);
@@ -232,8 +233,7 @@ export class Arsenal {
     if (input.wasPressed('GrabUp') && this.held) this.release(false);
     if (this.held && input.wasPressed('Fire')) {
       this.release(true);
-      input.releaseGrabButton?.();
-      input.grab = false;
+      input.releaseGrabButton();
       this.cool = 0.3;
     }
     if (this.held) {
@@ -248,7 +248,7 @@ export class Arsenal {
     // إطلاق النار
     this.cool -= dt;
     const w = this.weapon;
-    const trigger = w.auto ? input.fire : input.wasPressed('Fire');
+    const trigger = w.auto ? input.firing : input.wasPressed('Fire');
     if (!this.held && trigger && this.cool <= 0) this.fire();
 
     // حركة السلاح
